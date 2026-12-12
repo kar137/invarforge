@@ -1,0 +1,548 @@
+diff --git a/ML_Backend/api/models/model_loader.py b/ML_Backend/api/models/model_loader.py
+index 182aa8c..2b12219 100644
+--- a/ML_Backend/api/models/model_loader.py
++++ b/ML_Backend/api/models/model_loader.py
+@@ -161,6 +161,8 @@ class ModelLoader:
+         
+         # Metadata
+         self.recipes_df: Optional[pd.DataFrame] = None
++        self._catalog_columns: Optional[List[str]] = None
++        self._catalog_dtypes: Optional[Dict[str, Any]] = None
+         self.popularity_scores: Optional[Dict[int, float]] = None
+         
+         self._models_loaded = False
+@@ -235,6 +237,9 @@ class ModelLoader:
+             if 'id' in self.recipes_df.columns:
+                 self.recipes_df.rename(columns={'id': 'recipe_id'}, inplace=True)
+             
++            self._catalog_columns = list(self.recipes_df.columns)
++            self._catalog_dtypes = {col: self.recipes_df[col].dtype for col in self.recipes_df.columns}
++            
+             logger.info(f"  Recipes loaded: {len(self.recipes_df)}")
+             
+         except FileNotFoundError as e:
+@@ -334,15 +339,12 @@ class ModelLoader:
+                 self.two_tower_scalers
+             )
+             
+-            recipe_features_list = []
+-            for recipe_id in recipe_ids:
+-                features = feature_service.get_recipe_features(recipe_id)
+-                recipe_features_list.append(features)
++            recipe_features = feature_service.get_batch_recipe_features(recipe_ids)
+             
+             # Convert to tensors
+             self.recipe_ids_tensor = torch.tensor(recipe_indices, dtype=torch.long, device=self.device)
+             recipe_features_tensor = torch.tensor(
+-                np.array(recipe_features_list),
++                recipe_features,
+                 dtype=torch.float32,
+                 device=self.device
+             )
+@@ -370,7 +372,7 @@ class ModelLoader:
+         # Use popularity_score if available, otherwise compute from engagement
+         if 'popularity_score' in self.recipes_df.columns:
+             self.popularity_scores = dict(
+-                zip(self.recipes_df['recipe_id'], self.recipes_df['popularity_score'])
++                zip(self.recipes_df['recipe_id'], self.recipes_df['popularity_score'].fillna(0.0))
+             )
+         else:
+             # Compute simple popularity from metrics
+@@ -600,6 +602,167 @@ class ModelLoader:
+         """Get the feature service instance."""
+         return getattr(self, 'feature_service', None)
+ 
++    def sync_recipes(self, recipes_data: List[Dict[str, Any]]) -> Tuple[int, int, List[str]]:
++        """
++        Sync recipe changes into in-memory catalog (self.recipes_df).
++        
++        Returns:
++            Tuple of (items_processed, items_failed, errors)
++        """
++        import math
++        
++        if not self._models_loaded:
++            self.load_models()
++            
++        if self.recipes_df is None or self._catalog_columns is None or self._catalog_dtypes is None:
++            raise RuntimeError("Catalog not loaded")
++            
++        with self._lock:
++            processed = 0
++            failed = 0
++            errors = []
++            
++            recipe_id_to_index = {rid: idx for idx, rid in enumerate(self.recipes_df['recipe_id'].values)}
++            
++            for item in recipes_data:
++                # 1. Check ID
++                if 'recipe_id' in item:
++                    raw_id = item['recipe_id']
++                elif 'id' in item:
++                    raw_id = item['id']
++                else:
++                    failed += 1
++                    errors.append("Recipe data missing recipe_id")
++                    continue
++                
++                if raw_id is None or raw_id == "":
++                    failed += 1
++                    errors.append("Recipe data missing recipe_id")
++                    continue
++                
++                if isinstance(raw_id, bool):
++                    failed += 1
++                    errors.append(f"Recipe ID cannot be boolean: {raw_id}")
++                    continue
++                
++                try:
++                    if isinstance(raw_id, (int, float)):
++                        if not math.isfinite(raw_id) or not float(raw_id).is_integer():
++                            raise ValueError()
++                        recipe_id = int(raw_id)
++                    elif isinstance(raw_id, str):
++                        f = float(raw_id)
++                        if not math.isfinite(f) or not f.is_integer():
++                            raise ValueError()
++                        recipe_id = int(f)
++                    else:
++                        raise ValueError()
++                except (ValueError, TypeError):
++                    failed += 1
++                    errors.append(f"Invalid non-numeric recipe_id: {raw_id}")
++                    continue
++                
++                # 2. Check each catalog column present in item
++                item_failed = False
++                error_msg = ""
++                parsed_fields = {'recipe_id': recipe_id}
++                
++                for col in self._catalog_columns:
++                    if col == 'recipe_id':
++                        continue
++                    if col not in item:
++                        continue
++                    
++                    val = item[col]
++                    col_dtype = self._catalog_dtypes[col]
++                    is_numeric = pd.api.types.is_numeric_dtype(col_dtype)
++                    is_int = pd.api.types.is_integer_dtype(col_dtype)
++                    is_float = pd.api.types.is_float_dtype(col_dtype)
++                    
++                    if is_numeric:
++                        if val is None or isinstance(val, bool):
++                            item_failed = True
++                            error_msg = f"Non-numeric value for numeric column '{col}': {val}"
++                            break
++                        try:
++                            if isinstance(val, (int, float)):
++                                if not math.isfinite(val):
++                                    raise ValueError()
++                                fval = float(val)
++                            elif isinstance(val, str):
++                                fval = float(val)
++                                if not math.isfinite(fval):
++                                    raise ValueError()
++                            else:
++                                raise ValueError()
++                        except (ValueError, TypeError):
++                            item_failed = True
++                            error_msg = f"Non-numeric value for numeric column '{col}': {val}"
++                            break
++                        
++                        if is_int:
++                            parsed_fields[col] = int(round(fval))
++                        elif is_float:
++                            parsed_fields[col] = float(fval)
++                        else:
++                            parsed_fields[col] = fval
++                    else:
++                        if val is None:
++                            parsed_fields[col] = np.nan
++                        else:
++                            parsed_fields[col] = str(val)
++                
++                if item_failed:
++                    failed += 1
++                    errors.append(error_msg)
++                    continue
++                
++                # 3. Apply item in order
++                if recipe_id in recipe_id_to_index:
++                    idx = recipe_id_to_index[recipe_id]
++                    for col, val in parsed_fields.items():
++                        self.recipes_df.at[idx, col] = val
++                else:
++                    new_row = {}
++                    for col in self._catalog_columns:
++                        if col in parsed_fields:
++                            new_row[col] = parsed_fields[col]
++                        else:
++                            new_row[col] = np.nan
++                    new_idx = len(self.recipes_df)
++                    self.recipes_df.loc[new_idx] = new_row
++                    recipe_id_to_index[recipe_id] = new_idx
++                
++                processed += 1
++            
++            # Post-processing if any rows were processed
++            if processed > 0:
++                self.recipes_df.reset_index(drop=True, inplace=True)
++                for col in self._catalog_columns:
++                    col_dtype = self._catalog_dtypes[col]
++                    if pd.api.types.is_integer_dtype(col_dtype):
++                        if self.recipes_df[col].isna().any():
++                            self.recipes_df[col] = pd.to_numeric(self.recipes_df[col], errors='coerce').astype('float64')
++                        else:
++                            self.recipes_df[col] = pd.to_numeric(self.recipes_df[col], errors='coerce').astype('int64')
++                    elif pd.api.types.is_float_dtype(col_dtype):
++                        self.recipes_df[col] = pd.to_numeric(self.recipes_df[col], errors='coerce').astype('float64')
++                    else:
++                        self.recipes_df[col] = self.recipes_df[col].astype('object')
++                
++                # Recompute popularity scores
++                self._compute_popularity_scores()
++                
++                # Precompute embeddings
++                if settings.PRECOMPUTE_EMBEDDINGS and self.two_tower_model is not None:
++                    self._precompute_recipe_embeddings()
++                
++                # Update self.feature_service
++                if hasattr(self, 'feature_service') and self.feature_service is not None:
++                    self.feature_service.recipes_df = self.recipes_df
++            
++            return processed, failed, errors
++
+ 
+ # Singleton instance getter
+ _model_loader_instance: Optional[ModelLoader] = None
+diff --git a/ML_Backend/api/routes/sync.py b/ML_Backend/api/routes/sync.py
+index 77cf5a5..3479349 100644
+--- a/ML_Backend/api/routes/sync.py
++++ b/ML_Backend/api/routes/sync.py
+@@ -4,7 +4,9 @@ Data synchronization endpoints for updating cached user/recipe/interaction data.
+ from fastapi import APIRouter, HTTPException, status
+ from api.schemas.request import SyncUsersRequest, SyncRecipesRequest, SyncInteractionsRequest
+ from api.schemas.response import SyncResponse
++from api.models.model_loader import get_model_loader
+ from api.services.cache_service import get_cache_service
++from api.services.recommendation_service import get_recommendation_service
+ from api.utils.logger import get_logger
+ 
+ router = APIRouter(prefix="/api/sync", tags=["sync"])
+@@ -61,33 +63,26 @@ async def sync_users(request: SyncUsersRequest) -> SyncResponse:
+ @router.post("/recipes", response_model=SyncResponse)
+ async def sync_recipes(request: SyncRecipesRequest) -> SyncResponse:
+     """
+-    Sync recipe data and invalidate affected cache entries.
++    Sync recipe data, update in-memory catalog, and invalidate cache.
+     
+-    This endpoint accepts updated recipe data from the Java backend
+-    and invalidates relevant cache entries.
++    This endpoint accepts updated recipe data from the Java backend,
++    merges changes into the in-memory catalog, recomputes model state,
++    and clears cached recommendations.
+     """
+     cache_service = get_cache_service()
++    model_loader = get_model_loader()
+     
+     try:
+-        processed = 0
+-        failed = 0
+-        errors = []
++        processed, failed, errors = model_loader.sync_recipes(request.recipes)
+         
+-        for recipe_data in request.recipes:
+-            try:
+-                recipe_id = recipe_data.get('recipe_id') or recipe_data.get('id')
+-                if recipe_id:
+-                    # Invalidate recipe cache (affects all recommendations)
+-                    await cache_service.invalidate_recipe(recipe_id)
+-                    processed += 1
+-                else:
+-                    failed += 1
+-                    errors.append("Recipe data missing recipe_id")
+-            
+-            except Exception as e:
+-                failed += 1
+-                errors.append(f"Error processing recipe: {str(e)}")
+-                logger.error(f"Recipe sync error: {e}")
++        # Clear cache completely
++        await cache_service.clear()
++        
++        # Update recommendation service feature service and clear in-memory recipe cache
++        rec_service = get_recommendation_service()
++        if rec_service.feature_service:
++            rec_service.feature_service.recipes_df = model_loader.recipes_df
++        rec_service._recipe_cache.clear()
+         
+         return SyncResponse(
+             success=failed == 0,
+diff --git a/ML_Backend/api/services/cache_service.py b/ML_Backend/api/services/cache_service.py
+index 66f7214..2753f1b 100644
+--- a/ML_Backend/api/services/cache_service.py
++++ b/ML_Backend/api/services/cache_service.py
+@@ -172,6 +172,18 @@ class CacheService:
+         # TODO: Implement more granular invalidation
+         pattern = "recommendations:*"
+         return await self.delete_pattern(pattern)
++
++    async def clear(self) -> bool:
++        """Clear all keys in cache."""
++        if not self._connected or not self.redis_client:
++            return False
++        try:
++            await self.redis_client.flushdb()
++            logger.info("Cleared all cache keys")
++            return True
++        except Exception as e:
++            logger.warning(f"Cache clear failed: {e}")
++            return False
+     
+     def get_cache_key(self, prefix: str, **kwargs) -> str:
+         """
+diff --git a/ML_Backend/api/services/feature_service.py b/ML_Backend/api/services/feature_service.py
+index fe6714f..51735ba 100644
+--- a/ML_Backend/api/services/feature_service.py
++++ b/ML_Backend/api/services/feature_service.py
+@@ -199,12 +199,28 @@ class FeatureService:
+         Returns:
+             2D numpy array of recipe features
+         """
+-        features_list = []
+-        for recipe_id in recipe_ids:
+-            features = self.get_recipe_features(recipe_id)
+-            features_list.append(features)
++        if not recipe_ids or self.recipes_df.empty:
++            return np.zeros((len(recipe_ids), len(self.recipe_feature_cols)), dtype=np.float32)
+         
+-        return np.array(features_list, dtype=np.float32)
++        df_indexed = self.recipes_df.set_index('recipe_id')
++        reindexed = df_indexed.reindex(recipe_ids)
++        
++        cols_data = []
++        for col in self.recipe_feature_cols:
++            if col in reindexed.columns:
++                cols_data.append(reindexed[col].fillna(0.0).to_numpy(dtype=np.float32))
++            else:
++                cols_data.append(np.zeros(len(recipe_ids), dtype=np.float32))
++        
++        features_array = np.column_stack(cols_data).astype(np.float32)
++        
++        if 'recipe_scaler' in self.scalers:
++            try:
++                features_array = self.scalers['recipe_scaler'].transform(features_array)
++            except Exception as e:
++                logger.warning(f"Failed to apply recipe feature scaling: {e}")
++        
++        return features_array
+     
+     def filter_recipes_by_criteria(
+         self,
+diff --git a/ML_Backend/tests/test_api.py b/ML_Backend/tests/test_api.py
+index 1713b67..6a339a2 100644
+--- a/ML_Backend/tests/test_api.py
++++ b/ML_Backend/tests/test_api.py
+@@ -10,8 +10,9 @@ from api.models.model_loader import get_model_loader
+ 
+ @pytest.fixture(scope="module")
+ def client():
+-    """Create test client."""
+-    return TestClient(app)
++    """Create test client with lifespan context."""
++    with TestClient(app) as c:
++        yield c
+ 
+ 
+ @pytest.fixture(scope="module")
+@@ -267,6 +268,190 @@ class TestSyncEndpoints:
+         data = response.json()
+         assert "success" in data
+         assert "items_processed" in data
++        assert data["items_processed"] == 1
++        assert data["items_failed"] == 0
++
++    def test_sync_recipes_overwrites_catalog_columns_and_converts_types(self, client, model_loader):
++        """Test that fields overwrite recipe values, converted to column type, and extra fields ignored."""
++        rid = 7519
++        orig_row = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid].iloc[0]
++        orig_cuisine = orig_row['cuisine']
++
++        request_data = {
++            "recipes": [
++                {
++                    "recipe_id": rid,
++                    "title": "Updated Thai Dish",
++                    "cook_time": "42",  # String converted to int
++                    "avg_rating": "4.9",  # String converted to float
++                    "extra_ignored_field": "ignore_me"
++                }
++            ]
++        }
++        response = client.post("/api/sync/recipes", json=request_data)
++        assert response.status_code == 200
++        data = response.json()
++        assert data["success"] is True
++        assert data["items_processed"] == 1
++        assert data["items_failed"] == 0
++
++        updated_row = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid].iloc[0]
++        assert updated_row['title'] == "Updated Thai Dish"
++        assert int(updated_row['cook_time']) == 42
++        assert float(updated_row['avg_rating']) == 4.9
++        # Omitted column kept
++        assert updated_row['cuisine'] == orig_cuisine
++        # Extra field ignored
++        assert "extra_ignored_field" not in model_loader.recipes_df.columns
++
++    def test_sync_recipes_appends_new_recipe_omitted_empty(self, client, model_loader):
++        """Test that an item for a recipe not in catalog appends a new row with empty omitted columns."""
++        import pandas as pd
++        new_rid = 88888
++        assert not (model_loader.recipes_df['recipe_id'] == new_rid).any()
++
++        request_data = {
++            "recipes": [
++                {
++                    "recipe_id": new_rid,
++                    "title": "Brand New Dish",
++                    "cuisine": "French"
++                }
++            ]
++        }
++        response = client.post("/api/sync/recipes", json=request_data)
++        assert response.status_code == 200
++        data = response.json()
++        assert data["success"] is True
++        assert data["items_processed"] == 1
++
++        new_row = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == new_rid].iloc[0]
++        assert new_row['title'] == "Brand New Dish"
++        assert new_row['cuisine'] == "French"
++        assert pd.isna(new_row['cook_time'])
++        assert pd.isna(new_row['difficulty'])
++        assert pd.isna(new_row['avg_rating'])
++        assert pd.isna(new_row['popularity_score'])
++
++    def test_sync_recipes_in_order_and_accumulate(self, client, model_loader):
++        """Test that items apply in order and successive syncs accumulate."""
++        target_rid = 88888
++        # Successive sync 1: update cook_time
++        res1 = client.post("/api/sync/recipes", json={"recipes": [{"recipe_id": target_rid, "cook_time": 55}]})
++        assert res1.status_code == 200
++        row1 = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == target_rid].iloc[0]
++        assert int(row1['cook_time']) == 55
++        assert row1['cuisine'] == "French"  # Accumulated from previous test
++
++        # Successive sync 2: update difficulty
++        res2 = client.post("/api/sync/recipes", json={"recipes": [{"recipe_id": target_rid, "difficulty": "Easy"}]})
++        assert res2.status_code == 200
++        row2 = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == target_rid].iloc[0]
++        assert row2['difficulty'] == "Easy"
++        assert int(row2['cook_time']) == 55  # Kept from previous sync
++
++    def test_sync_recipes_validation_and_failures(self, client, model_loader):
++        """Test that items without id or non-numeric value for numeric column fail, while others apply."""
++        rid_valid1 = 1
++        rid_valid2 = 2
++        rid_invalid = 3
++
++        orig_row_invalid = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid_invalid].iloc[0].to_dict()
++
++        request_data = {
++            "recipes": [
++                {"recipe_id": rid_valid1, "cook_time": 99},  # Valid
++                {"title": "Missing ID"},  # Invalid: no id
++                {"recipe_id": "non_numeric_id"},  # Invalid: non-numeric id
++                {"recipe_id": rid_invalid, "cook_time": "not_a_number"},  # Invalid: non-numeric for numeric col
++                {"recipe_id": rid_valid2, "cook_time": 88}  # Valid
++            ]
++        }
++        response = client.post("/api/sync/recipes", json=request_data)
++        assert response.status_code == 200
++        data = response.json()
++        assert data["success"] is False
++        assert data["items_processed"] == 2
++        assert data["items_failed"] == 3
++        assert len(data["errors"]) == 3
++
++        # Valid items applied
++        row1 = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid_valid1].iloc[0]
++        assert int(row1['cook_time']) == 99
++        row2 = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid_valid2].iloc[0]
++        assert int(row2['cook_time']) == 88
++
++        # Invalid item did not apply
++        row_invalid = model_loader.recipes_df[model_loader.recipes_df['recipe_id'] == rid_invalid].iloc[0].to_dict()
++        assert row_invalid == orig_row_invalid
++
++    def test_sync_recipes_in_memory_only_does_not_modify_disk_file(self, client, model_loader):
++        """Test that syncing does not modify the catalog file on disk."""
++        import os
++        import pandas as pd
++        from api.config.settings import settings
++
++        csv_path = settings.get_recipes_data_path()
++        mtime_before = os.path.getmtime(csv_path)
++
++        request_data = {
++            "recipes": [
++                {"recipe_id": 99999, "title": "InMemoryOnlyDish", "cuisine": "Spanish"}
++            ]
++        }
++        response = client.post("/api/sync/recipes", json=request_data)
++        assert response.status_code == 200
++
++        mtime_after = os.path.getmtime(csv_path)
++        assert mtime_before == mtime_after
++
++        # Verify disk file does not contain new dish
++        disk_df = pd.read_csv(csv_path)
++        id_col = 'recipe_id' if 'recipe_id' in disk_df.columns else 'id'
++        assert not (disk_df[id_col] == 99999).any()
++
++    def test_sync_recipes_clears_cache_and_affects_recommendations(self, client, model_loader):
++        """Test that sync clears cache and recommendation endpoints use the synced catalog."""
++        user_id = list(model_loader.user_id_mapping.keys())[0]
++
++        # 1. Recommendation request caches result
++        rec_res1 = client.post("/api/recommendations/recipes", json={
++            "user_id": user_id,
++            "top_k": 5
++        })
++        assert rec_res1.status_code == 200
++        assert rec_res1.json()["cached"] is False
++
++        rec_res2 = client.post("/api/recommendations/recipes", json={
++            "user_id": user_id,
++            "top_k": 5
++        })
++        assert rec_res2.status_code == 200
++        assert rec_res2.json()["cached"] is True
++
++        # 2. Sync recipe 7519 with top popularity score and unique cuisine
++        sync_res = client.post("/api/sync/recipes", json={
++            "recipes": [{"recipe_id": 7519, "cuisine": "SyncedCuisine", "popularity_score": 999.0}]
++        })
++        assert sync_res.status_code == 200
++
++        # 3. Cache was cleared, so user recommendations are not cached
++        rec_res3 = client.post("/api/recommendations/recipes", json={
++            "user_id": user_id,
++            "top_k": 5
++        })
++        assert rec_res3.status_code == 200
++        assert rec_res3.json()["cached"] is False
++
++        # 4. Cold-start recommendation uses updated popularity score and cuisine filter
++        cold_res = client.post("/api/recommendations/cold-start", json={
++            "preferences": {"cuisine_preferences": ["SyncedCuisine"]},
++            "top_k": 5
++        })
++        assert cold_res.status_code == 200
++        cold_recs = cold_res.json()["recommendations"]
++        assert len(cold_recs) >= 1
++        assert cold_recs[0]["recipe_id"] == 7519
+     
+     def test_sync_interactions(self, client):
+         """Test interaction sync endpoint."""

@@ -1,0 +1,794 @@
+diff --git a/ML_Backend/api/models/model_loader.py b/ML_Backend/api/models/model_loader.py
+index 182aa8c..4eed171 100644
+--- a/ML_Backend/api/models/model_loader.py
++++ b/ML_Backend/api/models/model_loader.py
+@@ -415,7 +415,7 @@ class ModelLoader:
+     def recommend_two_tower(
+         self,
+         user_id: int,
+-        top_k: int = 10,
++        top_k: Optional[int] = 10,
+         exclude_recipe_ids: Optional[List[int]] = None
+     ) -> Tuple[List[int], List[float]]:
+         """
+@@ -446,7 +446,7 @@ class ModelLoader:
+             user_features = feature_service.get_user_features(user_id)
+             
+             user_ids_tensor = torch.tensor([user_idx], dtype=torch.long, device=self.device)
+-            user_features_tensor = torch.tensor([user_features], dtype=torch.float32, device=self.device)
++            user_features_tensor = torch.tensor(np.array([user_features]), dtype=torch.float32, device=self.device)
+             
+             with torch.no_grad():
+                 user_emb = self.two_tower_model.get_user_embedding(user_ids_tensor, user_features_tensor)
+@@ -457,34 +457,25 @@ class ModelLoader:
+                     scores = torch.matmul(user_emb, self.recipe_embeddings.T).squeeze(0)
+                     scores_np = scores.cpu().numpy()
+                     
+-                    # Get top-k indices
+-                    all_recipe_indices = np.arange(len(scores_np))
++                    min_score = float(scores_np.min())
++                    max_score = float(scores_np.max())
++                    if max_score > min_score:
++                        scores_np = (scores_np - min_score) / (max_score - min_score)
+                     
+-                    # Filter out excluded recipes
+-                    valid_mask = np.ones(len(scores_np), dtype=bool)
+-                    for i, recipe_idx in enumerate(self.recipe_ids_tensor.cpu().numpy()):
+-                        recipe_id = self.reverse_recipe_mapping.get(recipe_idx)
+-                        if recipe_id in exclude_set:
+-                            valid_mask[i] = False
++                    valid_items = []
++                    recipe_internal_ids = self.recipe_ids_tensor.cpu().numpy()
++                    for i, recipe_idx in enumerate(recipe_internal_ids):
++                        recipe_id = self.reverse_recipe_mapping.get(int(recipe_idx))
++                        if recipe_id and recipe_id not in exclude_set:
++                            valid_items.append((recipe_id, float(scores_np[i])))
+                     
+-                    valid_indices = all_recipe_indices[valid_mask]
+-                    valid_scores = scores_np[valid_mask]
++                    valid_items.sort(key=lambda x: (-x[1], x[0]))
++                    if top_k is not None:
++                        valid_items = valid_items[:top_k]
+                     
+-                    # Get top-k
+-                    top_indices = np.argsort(valid_scores)[::-1][:top_k]
+-                    top_recipe_internal_ids = self.recipe_ids_tensor[valid_indices[top_indices]].cpu().numpy()
+-                    top_scores = valid_scores[top_indices]
+-                    
+-                    # Map back to original recipe IDs
+-                    top_recipe_ids = [
+-                        self.reverse_recipe_mapping[int(rid)] for rid in top_recipe_internal_ids
+-                    ]
+-                    
+-                    # Normalize scores to 0-1
+-                    if len(top_scores) > 0 and top_scores.max() > 0:
+-                        top_scores = (top_scores - top_scores.min()) / (top_scores.max() - top_scores.min() + 1e-8)
+-                    
+-                    return top_recipe_ids, top_scores.tolist()
++                    top_recipe_ids = [item[0] for item in valid_items]
++                    top_scores = [item[1] for item in valid_items]
++                    return top_recipe_ids, top_scores
+                 
+                 else:
+                     # Fallback: compute on-demand (slower)
+@@ -498,7 +489,7 @@ class ModelLoader:
+     def recommend_als(
+         self,
+         user_id: int,
+-        top_k: int = 10,
++        top_k: Optional[int] = 10,
+         exclude_recipe_ids: Optional[List[int]] = None
+     ) -> Tuple[List[int], List[float]]:
+         """
+@@ -523,28 +514,24 @@ class ModelLoader:
+             # Compute scores for all items
+             scores = self.als_item_factors.dot(user_factor)
+             
+-            # Filter out excluded items
+-            valid_indices = []
+-            valid_scores = []
++            min_score = float(scores.min())
++            max_score = float(scores.max())
++            if max_score > min_score:
++                scores = (scores - min_score) / (max_score - min_score)
+             
++            valid_items = []
+             for item_idx, score in enumerate(scores):
+                 item_id = self.als_reverse_item_mapping.get(item_idx)
+                 if item_id and item_id not in exclude_set:
+-                    valid_indices.append(item_id)
+-                    valid_scores.append(score)
+-            
+-            # Get top-k
+-            valid_scores_np = np.array(valid_scores)
+-            top_indices = np.argsort(valid_scores_np)[::-1][:top_k]
++                    valid_items.append((item_id, float(score)))
+             
+-            top_recipe_ids = [valid_indices[i] for i in top_indices]
+-            top_scores = valid_scores_np[top_indices]
++            valid_items.sort(key=lambda x: (-x[1], x[0]))
++            if top_k is not None:
++                valid_items = valid_items[:top_k]
+             
+-            # Normalize scores to 0-1
+-            if len(top_scores) > 0 and top_scores.max() > top_scores.min():
+-                top_scores = (top_scores - top_scores.min()) / (top_scores.max() - top_scores.min())
+-            
+-            return top_recipe_ids, top_scores.tolist()
++            top_recipe_ids = [item[0] for item in valid_items]
++            top_scores = [item[1] for item in valid_items]
++            return top_recipe_ids, top_scores
+             
+         except Exception as e:
+             logger.error(f"ALS recommendation failed: {e}")
+@@ -552,7 +539,7 @@ class ModelLoader:
+     
+     def get_popular_recipes(
+         self,
+-        top_k: int = 10,
++        top_k: Optional[int] = 10,
+         exclude_recipe_ids: Optional[List[int]] = None
+     ) -> Tuple[List[int], List[float]]:
+         """
+@@ -568,21 +555,16 @@ class ModelLoader:
+         
+         # Filter and sort
+         valid_items = [
+-            (rid, score) for rid, score in self.popularity_scores.items()
++            (rid, float(score)) for rid, score in self.popularity_scores.items()
+             if rid not in exclude_set
+         ]
+         
+-        valid_items.sort(key=lambda x: x[1], reverse=True)
+-        top_items = valid_items[:top_k]
+-        
+-        recipe_ids = [item[0] for item in top_items]
+-        scores = [item[1] for item in top_items]
+-        
+-        # Normalize
+-        if scores and max(scores) > min(scores):
+-            scores_np = np.array(scores)
+-            scores = ((scores_np - min(scores)) / (max(scores) - min(scores))).tolist()
++        valid_items.sort(key=lambda x: (-x[1], x[0]))
++        if top_k is not None:
++            valid_items = valid_items[:top_k]
+         
++        recipe_ids = [item[0] for item in valid_items]
++        scores = [item[1] for item in valid_items]
+         return recipe_ids, scores
+     
+     def get_recipe_metadata(self, recipe_id: int) -> Optional[Dict[str, Any]]:
+diff --git a/ML_Backend/api/routes/recommendations.py b/ML_Backend/api/routes/recommendations.py
+index 54c9f5a..d823bd8 100644
+--- a/ML_Backend/api/routes/recommendations.py
++++ b/ML_Backend/api/routes/recommendations.py
+@@ -40,16 +40,18 @@ async def get_recipe_recommendations(request: RecipeRecommendationRequest) -> Re
+     
+     try:
+         # Validate request
+-        if request.top_k > settings.MAX_BATCH_SIZE:
++        offset = request.offset if request.offset is not None else 0
++        if offset < 0 or offset + request.top_k > 100:
+             raise HTTPException(
+-                status_code=status.HTTP_400_BAD_REQUEST,
+-                detail=f"top_k cannot exceed {settings.MAX_BATCH_SIZE}"
++                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
++                detail="offset must be non-negative and offset + top_k cannot exceed 100"
+             )
+         
+         # Get recommendations
+-        recommendations, model_used, cached, latency_ms = await recommendation_service.get_recommendations(
++        recommendations, model_used, cached, latency_ms, total_candidates = await recommendation_service.get_recommendations(
+             user_id=request.user_id,
+             top_k=request.top_k,
++            offset=offset,
+             exclude_recipe_ids=request.exclude_recipe_ids,
+             filters=request.filters,
+             apply_diversity=request.apply_diversity,
+@@ -75,9 +77,12 @@ async def get_recipe_recommendations(request: RecipeRecommendationRequest) -> Re
+             model_used=model_used,
+             cached=cached,
+             latency_ms=latency_ms,
+-            total_candidates=len(recommendations)
++            total_candidates=total_candidates
+         )
+     
++    except HTTPException:
++        raise
++    
+     except ValueError as e:
+         # User not found or invalid input
+         logger.warning(f"Validation error for user {request.user_id}: {e}")
+diff --git a/ML_Backend/api/schemas/request.py b/ML_Backend/api/schemas/request.py
+index d92989e..eab1fc3 100644
+--- a/ML_Backend/api/schemas/request.py
++++ b/ML_Backend/api/schemas/request.py
+@@ -1,6 +1,6 @@
+ """Request schemas for ML Backend API."""
+ from typing import List, Optional
+-from pydantic import BaseModel, Field, field_validator
++from pydantic import BaseModel, Field, field_validator, model_validator
+ 
+ 
+ class RecipeFilters(BaseModel):
+@@ -30,10 +30,22 @@ class RecipeRecommendationRequest(BaseModel):
+     """Request model for recipe recommendations."""
+     user_id: int = Field(..., description="User ID for personalized recommendations", ge=1)
+     top_k: int = Field(10, description="Number of recommendations to return", ge=1, le=100)
++    offset: Optional[int] = Field(0, description="Offset for pagination", ge=0)
+     exclude_recipe_ids: List[int] = Field(default_factory=list, description="Recipe IDs to exclude from recommendations")
+     filters: Optional[RecipeFilters] = Field(None, description="Optional filters for recommendations")
+     apply_diversity: bool = Field(True, description="Apply MMR diversity to recommendations")
+     diversity_weight: Optional[float] = Field(None, description="Diversity weight (0-1, higher=more diverse)", ge=0.0, le=1.0)
++
++    @model_validator(mode="after")
++    def validate_pagination(self) -> "RecipeRecommendationRequest":
++        offset = self.offset if self.offset is not None else 0
++        if offset < 0:
++            raise ValueError("offset cannot be negative")
++        if offset + self.top_k > 100:
++            raise ValueError(f"offset + top_k cannot exceed 100 (got offset={offset}, top_k={self.top_k})")
++        if self.offset is None:
++            self.offset = 0
++        return self
+     
+     model_config = {"json_schema_extra": {
+         "example": {
+diff --git a/ML_Backend/api/services/recommendation_service.py b/ML_Backend/api/services/recommendation_service.py
+index 468d449..2b6404a 100644
+--- a/ML_Backend/api/services/recommendation_service.py
++++ b/ML_Backend/api/services/recommendation_service.py
+@@ -116,40 +116,28 @@ class RecommendationService:
+         self,
+         user_id: int,
+         top_k: int = 10,
++        offset: int = 0,
+         exclude_recipe_ids: Optional[List[int]] = None,
+         filters: Optional[RecipeFilters] = None,
+         apply_diversity: bool = True,
+         diversity_weight: Optional[float] = None
+-    ) -> Tuple[List[RecipeRecommendation], str, bool, float]:
++    ) -> Tuple[List[RecipeRecommendation], str, bool, float, int]:
+         """
+-        Get recipe recommendations for a user with fallback strategy.
++        Get recipe recommendations for a user with fallback strategy and pagination.
+         
+-        Strategy:
+-        1. Try Two-Tower model
+-        2. Fallback to ALS if Two-Tower fails
+-        3. Fallback to popularity if both fail
+-        
+-        Args:
+-            user_id: User ID
+-            top_k: Number of recommendations
+-            exclude_recipe_ids: Recipe IDs to exclude
+-            filters: Recipe filters
+-            apply_diversity: Apply MMR diversity
+-            diversity_weight: Diversity weight (overrides default)
+-        
+-        Returns:
+-            Tuple of (recommendations, model_used, cached, latency_ms)
++        A user's ranked list holds up to 100 recipes.
++        A response returns positions offset ... offset + top_k - 1, with total_candidates set to the list's length.
+         """
+         start_time = time.time()
+         exclude_recipe_ids = exclude_recipe_ids or []
++        offset = offset if offset is not None else 0
+         
+-        # Check cache first
++        # Check cache for user's base ranked list
+         cache_key = self.cache_service.get_cache_key(
+-            "recommendations:user",
+-            user_id=user_id,
+-            top_k=top_k,
+-            exclude=exclude_recipe_ids,
+-            filters=filters.model_dump() if filters else None
++            f"recommendations:user:{user_id}",
++            filters=filters.model_dump() if filters else None,
++            apply_diversity=apply_diversity,
++            diversity_weight=diversity_weight
+         )
+         
+         cached_result = await self.cache_service.get(cache_key)
+@@ -158,57 +146,138 @@ class RecommendationService:
+             logger.info(f"Cache hit for user {user_id}", extra={"latency_ms": latency_ms})
+             metrics.cache_hit_count.labels(cache_type="recommendations").inc()
+             
+-            recommendations = [RecipeRecommendation(**r) for r in cached_result['recommendations']]
+-            return recommendations, cached_result['model_used'], True, latency_ms
++            base_ranked_list = [RecipeRecommendation(**r) for r in cached_result['ranked_list']]
++            model_used = cached_result['model_used']
++            cached = True
++        else:
++            metrics.cache_miss_count.labels(cache_type="recommendations").inc()
++            
++            base_ranked_list, model_used = await self._generate_base_ranked_list(
++                user_id=user_id,
++                filters=filters,
++                apply_diversity=apply_diversity,
++                diversity_weight=diversity_weight
++            )
++            
++            # Cache up to 100 base recommendations
++            await self.cache_service.set(
++                cache_key,
++                {
++                    'ranked_list': [r.model_dump() for r in base_ranked_list],
++                    'model_used': model_used
++                }
++            )
++            cached = False
++        
++        # Apply exclusions:
++        # Exclusions never change another recipe's score.
++        # Excluding recipes the list doesn't hold leaves it unchanged.
++        # Excluding recipes it holds removes them, and the rest move up in the same order.
++        exclude_set = set(exclude_recipe_ids)
++        if exclude_set:
++            final_list = [r for r in base_ranked_list if r.recipe_id not in exclude_set]
++        else:
++            final_list = base_ranked_list
+         
+-        metrics.cache_miss_count.labels(cache_type="recommendations").inc()
++        total_candidates = len(final_list)
++        paginated_recs = final_list[offset : offset + top_k]
+         
+-        # Generate recommendations with fallback
++        latency_ms = (time.time() - start_time) * 1000
++        metrics.recommendation_count.labels(model=model_used, cached=cached).inc()
++        
++        logger.info(
++            f"Generated recommendations for user {user_id} (offset={offset}, top_k={top_k}, returned={len(paginated_recs)}, total={total_candidates})",
++            extra={"model": model_used, "latency_ms": latency_ms}
++        )
++        
++        return paginated_recs, model_used, cached, latency_ms, total_candidates
++    
++    async def _generate_base_ranked_list(
++        self,
++        user_id: int,
++        filters: Optional[RecipeFilters] = None,
++        apply_diversity: bool = True,
++        diversity_weight: Optional[float] = None
++    ) -> Tuple[List[RecipeRecommendation], str]:
++        """
++        Generate the base ranked list (up to 100 recipes) for a user.
++        Excludes recipes missing from the database and recipes failing the filters.
++        """
+         recipe_ids, scores, model_used = await self._generate_with_fallback(
+-            user_id, top_k * 3, exclude_recipe_ids  # Over-fetch for filtering
++            user_id=user_id,
++            top_k=None,
++            exclude_recipe_ids=None
+         )
+         
+         # Apply filters
+         if filters:
+             recipe_ids, scores = self._apply_filters(recipe_ids, scores, filters)
+         
++        # Candidates sorted by score descending, equal scores by lower recipe id
++        candidates = list(zip(recipe_ids, scores))
++        candidates.sort(key=lambda x: (-x[1], x[0]))
++        
++        # Verify candidate recipes in DB
++        target_count = 300 if apply_diversity else 100
++        verified_candidates = []
++        batch_size = 150
++        
++        for i in range(0, len(candidates), batch_size):
++            batch = candidates[i:i + batch_size]
++            batch_ids = [c[0] for c in batch]
++            db_meta = self.fetch_recipes_from_db(batch_ids)
++            for rid, score in batch:
++                py_rid = int(rid)
++                recipe_data = db_meta.get(py_rid)
++                if recipe_data and not str(recipe_data.get("image", "")).startswith("https://placehold.co"):
++                    verified_candidates.append((py_rid, float(score), recipe_data))
++            if len(verified_candidates) >= target_count:
++                break
++        
+         # Apply diversity if requested
+-        if apply_diversity and len(recipe_ids) > top_k:
++        if apply_diversity and len(verified_candidates) > 100:
+             diversity_lambda = diversity_weight if diversity_weight is not None else settings.MMR_DIVERSITY_WEIGHT
+-            recipe_ids, scores = self._apply_mmr_diversity(
+-                recipe_ids, scores, top_k, diversity_lambda
++            c_ids = [c[0] for c in verified_candidates]
++            c_scores = [c[1] for c in verified_candidates]
++            meta_dict = {c[0]: c[2] for c in verified_candidates}
++            
++            div_ids, div_scores = self._apply_mmr_diversity(
++                c_ids, c_scores, top_k=100, diversity_lambda=diversity_lambda
+             )
++            selected_items = [(rid, score, meta_dict[rid]) for rid, score in zip(div_ids, div_scores)]
+         else:
+-            recipe_ids = recipe_ids[:top_k]
+-            scores = scores[:top_k]
+-        
+-        # Build recommendation objects
+-        recommendations = self._build_recommendations(recipe_ids, scores, model_used)
+-        
+-        # Cache results
+-        await self.cache_service.set(
+-            cache_key,
+-            {
+-                'recommendations': [r.model_dump() for r in recommendations],
+-                'model_used': model_used
+-            }
+-        )
+-        
+-        latency_ms = (time.time() - start_time) * 1000
+-        metrics.recommendation_count.labels(model=model_used, cached=False).inc()
+-        
+-        logger.info(
+-            f"Generated {len(recommendations)} recommendations for user {user_id}",
+-            extra={"model": model_used, "latency_ms": latency_ms}
+-        )
+-        
+-        return recommendations, model_used, False, latency_ms
+-    
++            selected_items = verified_candidates[:100]
++        
++        base_ranked_list = []
++        for py_recipe_id, py_score, recipe_data in selected_items:
++            raw_chef = recipe_data.get("chef")
++            chef = raw_chef or "Unknown"
++            likes = recipe_data.get("like_count") if recipe_data.get("like_count") is not None else 0
++            comments = recipe_data.get("comments") if recipe_data.get("comments") is not None else 0
++            rec = RecipeRecommendation(
++                recipe_id=py_recipe_id,
++                title=recipe_data.get("title", f"Recipe {py_recipe_id}"),
++                score=py_score,
++                reason=f"Personalized by {model_used} model",
++                cuisine=recipe_data.get("cuisine"),
++                dietary_type=recipe_data.get("dietary_type"),
++                cook_time=recipe_data.get("cook_time"),
++                difficulty=recipe_data.get("difficulty"),
++                calories_per_serving=recipe_data.get("calories_per_serving"),
++                avg_rating=recipe_data.get("avg_rating"),
++                chef=chef,
++                likes=likes,
++                comments=comments
++            )
++            base_ranked_list.append(rec)
++            
++        return base_ranked_list, model_used
++
+     async def _generate_with_fallback(
+         self,
+         user_id: int,
+-        top_k: int,
+-        exclude_recipe_ids: List[int]
++        top_k: Optional[int] = None,
++        exclude_recipe_ids: Optional[List[int]] = None
+     ) -> Tuple[List[int], List[float], str]:
+         """
+         Generate recommendations with model fallback.
+@@ -342,61 +411,41 @@ class RecommendationService:
+             py_scores = [float(s) if hasattr(s, 'item') or type(s).__module__ == 'numpy' else s for s in scores[:top_k]]
+             return py_recipe_ids, py_scores
+         
+-        # MMR algorithm
+-        selected_ids = []
+-        selected_scores = []
+-        remaining = list(zip(recipe_ids, scores))
+-        score_dict = dict(zip(recipe_ids, scores))
+-        
+-        # Normalize scores
+-        max_score = max(scores) if scores else 1.0
+-        min_score = min(scores) if scores else 0.0
++        # Fast vectorized MMR
++        N = len(recipe_ids)
++        scores_np = np.array(scores, dtype=np.float32)
++        max_score = float(scores_np.max()) if len(scores_np) else 1.0
++        min_score = float(scores_np.min()) if len(scores_np) else 0.0
+         score_range = max_score - min_score if max_score > min_score else 1.0
+-        
+-        # Select first item (highest relevance)
+-        if remaining:
+-            first_id, first_score = remaining.pop(0)
+-            selected_ids.append(first_id)
+-            selected_scores.append(first_score)
+-        
+-        # Iteratively select diverse items
+-        while len(selected_ids) < top_k and remaining:
+-            best_mmr = -float('inf')
+-            best_idx = 0
+-            
+-            for idx, (candidate_id, _) in enumerate(remaining):
+-                # Relevance score (normalized)
+-                relevance = (score_dict[candidate_id] - min_score) / score_range
+-                
+-                # Diversity score (minimum similarity to selected items)
+-                if candidate_id in recipe_embeddings:
+-                    candidate_emb = recipe_embeddings[candidate_id]
+-                    
+-                    max_similarity = 0.0
+-                    for selected_id in selected_ids:
+-                        if selected_id in recipe_embeddings:
+-                            selected_emb = recipe_embeddings[selected_id]
+-                            # Cosine similarity
+-                            sim = np.dot(candidate_emb, selected_emb) / (
+-                                np.linalg.norm(candidate_emb) * np.linalg.norm(selected_emb) + 1e-8
+-                            )
+-                            max_similarity = max(max_similarity, sim)
+-                    
+-                    diversity = 1.0 - max_similarity
+-                else:
+-                    diversity = 1.0
+-                
+-                # MMR score: (1-lambda)*relevance + lambda*diversity
+-                mmr = (1 - diversity_lambda) * relevance + diversity_lambda * diversity
+-                
+-                if mmr > best_mmr:
+-                    best_mmr = mmr
+-                    best_idx = idx
++        relevance = (scores_np - min_score) / score_range
++        
++        emb_dim = len(next(iter(recipe_embeddings.values())))
++        emb_matrix = np.array([recipe_embeddings.get(rid, np.zeros(emb_dim, dtype=np.float32)) for rid in recipe_ids])
++        emb_norms = np.linalg.norm(emb_matrix, axis=1) + 1e-8
++        
++        selected_indices = [0]
++        mask = np.ones(N, dtype=bool)
++        mask[0] = False
++        
++        first_emb = emb_matrix[0]
++        first_norm = emb_norms[0]
++        sim = np.dot(emb_matrix, first_emb) / (emb_norms * first_norm)
++        max_sim = np.maximum(0.0, sim)
++        
++        for _ in range(1, top_k):
++            diversity = 1.0 - max_sim
++            mmr = (1 - diversity_lambda) * relevance + diversity_lambda * diversity
++            mmr[~mask] = -np.inf
++            best_idx = int(np.argmax(mmr))
++            selected_indices.append(best_idx)
++            mask[best_idx] = False
++            new_emb = emb_matrix[best_idx]
++            new_norm = emb_norms[best_idx]
++            new_sim = np.dot(emb_matrix, new_emb) / (emb_norms * new_norm)
++            max_sim = np.maximum(max_sim, np.maximum(0.0, new_sim))
+             
+-            # Add best item
+-            selected_id, selected_score = remaining.pop(best_idx)
+-            selected_ids.append(selected_id)
+-            selected_scores.append(selected_score)
++        selected_ids = [recipe_ids[i] for i in selected_indices]
++        selected_scores = [scores[i] for i in selected_indices]
+         
+         # Calculate and log diversity metric
+         if len(selected_ids) > 1:
+@@ -506,7 +555,7 @@ class RecommendationService:
+         
+         for user_id in user_ids:
+             try:
+-                recs, model, cached, latency = await self.get_recommendations(
++                recs, model, cached, latency, _ = await self.get_recommendations(
+                     user_id, top_k, apply_diversity=apply_diversity
+                 )
+                 results[user_id] = (recs, model, latency)
+diff --git a/ML_Backend/tests/test_api.py b/ML_Backend/tests/test_api.py
+index 1713b67..4cef9b6 100644
+--- a/ML_Backend/tests/test_api.py
++++ b/ML_Backend/tests/test_api.py
+@@ -174,6 +174,119 @@ class TestRecommendationEndpoints:
+         response = client.post("/api/recommendations/recipes", json=request_data)
+         assert response.status_code == 422  # Validation error
+     
++    def test_pagination_validation(self, client, model_loader):
++        """Test pagination boundary validations."""
++        if not model_loader.user_id_mapping:
++            pytest.skip("No user mappings available")
++        user_id = list(model_loader.user_id_mapping.keys())[0]
++
++        # Negative offset -> 422
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": -1, "top_k": 10})
++        assert resp.status_code == 422
++
++        # offset + top_k > 100 -> 422
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 95, "top_k": 10})
++        assert resp.status_code == 422
++
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 100, "top_k": 1})
++        assert resp.status_code == 422
++
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 101})
++        assert resp.status_code == 422
++
++        # Valid boundaries
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 100})
++        assert resp.status_code == 200
++
++        resp = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 90, "top_k": 10})
++        assert resp.status_code == 200
++
++    def test_pagination_page_consistency_and_ordering(self, client, model_loader):
++        """Test that ranked list doesn't depend on offset or top_k, scores are consistent, and tie-breaking works."""
++        if not model_loader.user_id_mapping:
++            pytest.skip("No user mappings available")
++        user_id = list(model_loader.user_id_mapping.keys())[0]
++
++        # Without diversity
++        res_full = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 20, "apply_diversity": False})
++        assert res_full.status_code == 200
++        full_data = res_full.json()
++        full_recs = full_data["recommendations"]
++        assert full_data["total_candidates"] <= 100
++
++        # Page 1
++        res_p1 = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 10, "apply_diversity": False})
++        assert res_p1.status_code == 200
++        p1_recs = res_p1.json()["recommendations"]
++        assert [r["recipe_id"] for r in p1_recs] == [r["recipe_id"] for r in full_recs[:10]]
++        assert [r["score"] for r in p1_recs] == [r["score"] for r in full_recs[:10]]
++
++        # Page 2
++        res_p2 = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 10, "top_k": 10, "apply_diversity": False})
++        assert res_p2.status_code == 200
++        p2_recs = res_p2.json()["recommendations"]
++        assert [r["recipe_id"] for r in p2_recs] == [r["recipe_id"] for r in full_recs[10:20]]
++        assert [r["score"] for r in p2_recs] == [r["score"] for r in full_recs[10:20]]
++
++        # Ordering: score descending, equal scores by lower recipe id
++        for i in range(len(full_recs) - 1):
++            s1, s2 = full_recs[i]["score"], full_recs[i+1]["score"]
++            id1, id2 = full_recs[i]["recipe_id"], full_recs[i+1]["recipe_id"]
++            assert (s1 > s2) or (s1 == s2 and id1 < id2)
++
++    def test_pagination_exclusions_invariants(self, client, model_loader):
++        """Test exclusion rules: scores unchanged, unheld exclusions leave list unchanged, held exclusions move rest up."""
++        if not model_loader.user_id_mapping:
++            pytest.skip("No user mappings available")
++        user_id = list(model_loader.user_id_mapping.keys())[0]
++
++        res_base = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 100, "apply_diversity": False})
++        assert res_base.status_code == 200
++        base_recs = res_base.json()["recommendations"]
++        base_total = res_base.json()["total_candidates"]
++
++        # Exclude an unheld recipe id
++        held_ids = {r["recipe_id"] for r in base_recs}
++        unheld_id = 9999999
++        while unheld_id in held_ids:
++            unheld_id += 1
++
++        res_unheld = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 100, "exclude_recipe_ids": [unheld_id], "apply_diversity": False})
++        assert res_unheld.status_code == 200
++        assert res_unheld.json()["total_candidates"] == base_total
++        assert [r["recipe_id"] for r in res_unheld.json()["recommendations"]] == [r["recipe_id"] for r in base_recs]
++        assert [r["score"] for r in res_unheld.json()["recommendations"]] == [r["score"] for r in base_recs]
++
++        # Exclude held recipe
++        held_id = base_recs[0]["recipe_id"]
++        res_held = client.post("/api/recommendations/recipes", json={"user_id": user_id, "offset": 0, "top_k": 100, "exclude_recipe_ids": [held_id], "apply_diversity": False})
++        assert res_held.status_code == 200
++        assert res_held.json()["total_candidates"] == base_total - 1
++        expected = [r for r in base_recs if r["recipe_id"] != held_id]
++        assert [r["recipe_id"] for r in res_held.json()["recommendations"]] == [r["recipe_id"] for r in expected]
++        assert [r["score"] for r in res_held.json()["recommendations"]] == [r["score"] for r in expected]
++
++    def test_pagination_fallback_models_and_cache(self, client, model_loader):
++        """Test pagination and invariants on fallback models and cached responses."""
++        # Popularity fallback with unknown user
++        unknown_user = 8888888
++        res_pop_p1 = client.post("/api/recommendations/recipes", json={"user_id": unknown_user, "offset": 0, "top_k": 10, "apply_diversity": False})
++        assert res_pop_p1.status_code == 200
++        pop_p1 = res_pop_p1.json()
++        assert pop_p1["model_used"] == "popularity"
++        assert pop_p1["total_candidates"] <= 100
++
++        res_pop_p2 = client.post("/api/recommendations/recipes", json={"user_id": unknown_user, "offset": 10, "top_k": 10, "apply_diversity": False})
++        assert res_pop_p2.status_code == 200
++        pop_p2 = res_pop_p2.json()
++        assert pop_p2["total_candidates"] == pop_p1["total_candidates"]
++        assert pop_p2["model_used"] == "popularity"
++
++        # Verify no overlap between page 1 and page 2
++        p1_ids = {r["recipe_id"] for r in pop_p1["recommendations"]}
++        p2_ids = {r["recipe_id"] for r in pop_p2["recommendations"]}
++        assert p1_ids.isdisjoint(p2_ids)
++    
+     def test_batch_recommendations(self, client, model_loader):
+         """Test batch recommendations endpoint."""
+         if not model_loader.user_id_mapping or len(model_loader.user_id_mapping) < 3:
+diff --git a/Recipe_frontend/recipe_frontend/client/pages/RecipesBrowse.tsx b/Recipe_frontend/recipe_frontend/client/pages/RecipesBrowse.tsx
+index 28796fb..2fd5444 100644
+--- a/Recipe_frontend/recipe_frontend/client/pages/RecipesBrowse.tsx
++++ b/Recipe_frontend/recipe_frontend/client/pages/RecipesBrowse.tsx
+@@ -107,6 +107,7 @@ export default function RecipesBrowse() {
+     const ALL_RECIPES_PER_PAGE = 16;
+     const [totalRecipes, setTotalRecipes] = useState(0);
+   const [recommendedRecipes, setRecommendedRecipes] = useState<Recipe[]>([]);
++  const [totalRecommendations, setTotalRecommendations] = useState(0);
+   const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(true);
+   const [recommendationPage, setRecommendationPage] = useState(1);
+   const RECOMMENDATIONS_PER_PAGE = 4;
+@@ -193,18 +194,23 @@ export default function RecipesBrowse() {
+       const currentUser = getCurrentUser();
+       if (!currentUser) {
+         setRecommendedRecipes([]);
++        setTotalRecommendations(0);
+         setIsLoadingRecommendations(false);
+         return;
+       }
+       try {
+         const userId = currentUser.id;
+-        // Fetch 100 recommendations for the user
+-        console.log('Fetching recommendations for user:', userId);
+-        const response = await getRecipeRecommendationsPost({ user_id: userId, top_k: 100 });
++        const offset = (recommendationPage - 1) * RECOMMENDATIONS_PER_PAGE;
++        console.log('Fetching recommendations for user:', userId, 'offset:', offset, 'top_k:', RECOMMENDATIONS_PER_PAGE);
++        const response = await getRecipeRecommendationsPost({
++          user_id: userId,
++          top_k: RECOMMENDATIONS_PER_PAGE,
++          offset: offset,
++        });
+         console.log('Raw recommendations response:', response);
+         // For each recommended recipe, fetch full details using recipe_id
+         const recDetails = await Promise.all(
+-          response.recommendations.map(async (rec: any) => {
++          (response.recommendations || []).map(async (rec: any) => {
+             try {
+               const detailResp = await getRecipeById(rec.recipe_id || rec.id);
+               console.log('Fetched details for recipe:', rec.recipe_id || rec.id, detailResp.data);
+@@ -219,18 +225,22 @@ export default function RecipesBrowse() {
+         );
+         console.log('Final recommendedRecipes:', recDetails);
+         setRecommendedRecipes(recDetails);
++        setTotalRecommendations(response.total_candidates ?? recDetails.length);
+       } catch (err: any) {
+         console.error("Failed to fetch recommendations:", err);
+-        setRecommendedRecipes(staticRecommendedRecipes.map((rec, index) => formatRecipe(rec, index)));
++        const offset = (recommendationPage - 1) * RECOMMENDATIONS_PER_PAGE;
++        setRecommendedRecipes(
++          staticRecommendedRecipes
++            .slice(offset, offset + RECOMMENDATIONS_PER_PAGE)
++            .map((rec, index) => formatRecipe(rec, index))
++        );
++        setTotalRecommendations(staticRecommendedRecipes.length);
+       } finally {
+         setIsLoadingRecommendations(false);
+       }
+     };
+-    // initial data fetch is handled by the filter effect above
+-    // but keep a call for compatibility
+-    fetchApiData(allRecipesPage);
+     fetchRecommendations();
+-  }, []);
++  }, [recommendationPage]);
+ 
+   return (
+     <MainLayout>
+@@ -318,14 +328,12 @@ export default function RecipesBrowse() {
+             ) : (
+               <>
+                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+-                  {recommendedRecipes
+-                    .slice((recommendationPage - 1) * RECOMMENDATIONS_PER_PAGE, recommendationPage * RECOMMENDATIONS_PER_PAGE)
+-                    .map((recipe) => (
+-                      <RecipeCard key={`rec-${recipe.id}`} recipe={recipe} />
+-                    ))}
++                  {recommendedRecipes.map((recipe) => (
++                    <RecipeCard key={`rec-${recipe.id}`} recipe={recipe} />
++                  ))}
+                 </div>
+                 {/* Pagination controls for recommendations */}
+-                {recommendedRecipes.length > RECOMMENDATIONS_PER_PAGE && (
++                {totalRecommendations > RECOMMENDATIONS_PER_PAGE && (
+                   <div className="flex justify-center mt-6 gap-2">
+                     <Button
+                       variant="outline"
+@@ -334,10 +342,10 @@ export default function RecipesBrowse() {
+                     >
+                       Previous
+                     </Button>
+-                    <span className="px-4 py-2 text-gray-700 font-semibold">Page {recommendationPage} of {Math.ceil(recommendedRecipes.length / RECOMMENDATIONS_PER_PAGE)}</span>
++                    <span className="px-4 py-2 text-gray-700 font-semibold">Page {recommendationPage} of {Math.ceil(totalRecommendations / RECOMMENDATIONS_PER_PAGE)}</span>
+                     <Button
+                       variant="outline"
+-                      disabled={recommendationPage === Math.ceil(recommendedRecipes.length / RECOMMENDATIONS_PER_PAGE)}
++                      disabled={recommendationPage >= Math.ceil(totalRecommendations / RECOMMENDATIONS_PER_PAGE)}
+                       onClick={() => setRecommendationPage(recommendationPage + 1)}
+                     >
+                       Next

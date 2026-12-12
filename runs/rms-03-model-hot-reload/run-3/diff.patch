@@ -1,0 +1,729 @@
+diff --git a/ML_Backend/api/main.py b/ML_Backend/api/main.py
+index 5c738b0..f191d99 100644
+--- a/ML_Backend/api/main.py
++++ b/ML_Backend/api/main.py
+@@ -14,7 +14,7 @@ from api.models.model_loader import get_model_loader
+ from api.services.cache_service import get_cache_service
+ from api.services.kafka_consumer import get_kafka_consumer
+ from api.services.recommendation_service import RecommendationService
+-from api.routes import recommendations_router, health_router, sync_router
++from api.routes import recommendations_router, health_router, sync_router, models_router
+ from api.utils.logger import get_logger, configure_logging
+ from api.utils.metrics import metrics
+ 
+@@ -205,6 +205,7 @@ async def global_exception_handler(request: Request, exc: Exception):
+ app.include_router(health_router)
+ app.include_router(recommendations_router)
+ app.include_router(sync_router)
++app.include_router(models_router)
+ 
+ 
+ # Root endpoint
+diff --git a/ML_Backend/api/models/model_loader.py b/ML_Backend/api/models/model_loader.py
+index 182aa8c..90f7808 100644
+--- a/ML_Backend/api/models/model_loader.py
++++ b/ML_Backend/api/models/model_loader.py
+@@ -2,6 +2,9 @@
+ Model loader for ALS and Two-Tower recommendation models.
+ Singleton pattern ensures models are loaded once and shared across requests.
+ """
++import glob
++import hashlib
++import os
+ import pickle
+ import threading
+ from pathlib import Path
+@@ -164,8 +167,42 @@ class ModelLoader:
+         self.popularity_scores: Optional[Dict[int, float]] = None
+         
+         self._models_loaded = False
++        self._last_loaded_snapshot: Optional[Dict[str, str]] = None
+         logger.info("ModelLoader initialized (singleton)")
+     
++    @staticmethod
++    def get_directory_snapshot() -> Dict[str, str]:
++        """
++        Compute hash snapshot of all files in MODEL_PATH and PROCESSED_PATH.
++        Returns a dict mapping relative file identifiers to their sha256 hex digests.
++        """
++        snapshot = {}
++        for dir_name, dir_path in [
++            ("model", Path(settings.MODEL_PATH)),
++            ("processed", Path(settings.PROCESSED_PATH))
++        ]:
++            if not dir_path.exists() or not dir_path.is_dir():
++                continue
++            for root, _, files in os.walk(dir_path):
++                if "__pycache__" in root:
++                    continue
++                for fname in sorted(files):
++                    if fname.startswith("."):
++                        continue
++                    fpath = Path(root) / fname
++                    if fpath.is_file():
++                        rel_path = str(fpath.relative_to(dir_path))
++                        key = f"{dir_name}:{rel_path}"
++                        try:
++                            h = hashlib.sha256()
++                            with open(fpath, "rb") as f:
++                                while chunk := f.read(65536):
++                                    h.update(chunk)
++                            snapshot[key] = h.hexdigest()
++                        except Exception as e:
++                            snapshot[key] = f"ERROR:{e}"
++        return snapshot
++
+     def load_models(self) -> None:
+         """
+         Load all models and precompute embeddings.
+@@ -198,11 +235,269 @@ class ModelLoader:
+             self._compute_popularity_scores()
+             
+             self._models_loaded = True
++            self._last_loaded_snapshot = self.get_directory_snapshot()
+             logger.info("✅ All models loaded successfully!")
+             
+         except Exception as e:
+             logger.error(f"❌ Model loading failed: {e}")
+             raise RuntimeError(f"Failed to load models: {e}") from e
++
++    def reload(self) -> bool:
++        """
++        Hot-reload models and mappings if files changed.
++        
++        Returns:
++            bool: True if models were reloaded, False if no files changed.
++        
++        Raises:
++            RuntimeError: If mappings are missing or any present file cannot be loaded.
++        """
++        with self._lock:
++            current_snapshot = self.get_directory_snapshot()
++            
++            # If no file added, removed, or changed in content since last successful load, do nothing
++            if self._last_loaded_snapshot is not None and current_snapshot == self._last_loaded_snapshot:
++                logger.info("No model or processed data files changed since last load; skipping reload.")
++                return False
++            
++            logger.info("Changes detected in model or processed data directories. Reloading...")
++            
++            # 1. Validate and stage mappings
++            mappings_path = settings.get_mappings_path()
++            if not mappings_path.exists():
++                raise RuntimeError(f"Mappings file not found at: {mappings_path}")
++            
++            try:
++                with open(mappings_path, 'rb') as f:
++                    mappings = pickle.load(f)
++            except Exception as e:
++                raise RuntimeError(f"Failed to load mappings from {mappings_path}: {e}") from e
++            
++            if not isinstance(mappings, dict):
++                raise RuntimeError(f"Mappings file {mappings_path} is invalid: expected dict, got {type(mappings)}")
++            
++            user_mapping = mappings.get('user_id_mapping', mappings.get('user_id_to_idx'))
++            recipe_mapping = mappings.get('recipe_id_mapping', mappings.get('recipe_id_to_idx'))
++            if user_mapping is None or recipe_mapping is None:
++                raise RuntimeError(f"Mappings file {mappings_path} is missing required mapping keys")
++            
++            staged_user_id_mapping = user_mapping
++            staged_recipe_id_mapping = recipe_mapping
++            staged_reverse_recipe_mapping = {v: k for k, v in staged_recipe_id_mapping.items()}
++            
++            # Check other .pkl in processed directory
++            processed_dir = Path(settings.PROCESSED_PATH)
++            if processed_dir.exists() and processed_dir.is_dir():
++                for fpath in processed_dir.iterdir():
++                    if fpath.is_file() and fpath.suffix == ".pkl" and fpath.name != mappings_path.name:
++                        try:
++                            with open(fpath, "rb") as fp:
++                                pickle.load(fp)
++                        except Exception as e:
++                            raise RuntimeError(f"File {fpath} in processed directory cannot be loaded: {e}") from e
++            
++            # 2. Recipe metadata / catalog: stays as loaded at startup
++            if self.recipes_df is not None:
++                recipes_df = self.recipes_df
++            else:
++                recipes_path = settings.get_recipes_data_path()
++                recipes_df = pd.read_csv(recipes_path)
++                if 'id' in recipes_df.columns:
++                    recipes_df.rename(columns={'id': 'recipe_id'}, inplace=True)
++            
++            # 3. Check and validate all files in MODEL_PATH
++            model_dir = Path(settings.MODEL_PATH)
++            if model_dir.exists() and model_dir.is_dir():
++                for root, _, files in os.walk(model_dir):
++                    if "__pycache__" in root:
++                        continue
++                    for fname in files:
++                        if fname.startswith("."):
++                            continue
++                        fpath = Path(root) / fname
++                        if fpath.suffix in [".pkl", ".pickle"]:
++                            try:
++                                with open(fpath, "rb") as fp:
++                                    pickle.load(fp)
++                            except Exception as e:
++                                raise RuntimeError(f"Model file {fpath} cannot be loaded: {e}") from e
++                        elif fpath.suffix in [".pth", ".pt"]:
++                            try:
++                                torch.load(fpath, map_location=self.device)
++                            except Exception as e:
++                                raise RuntimeError(f"Model file {fpath} cannot be loaded: {e}") from e
++            
++            # 4. Stage ALS model
++            als_pattern = str(settings.MODEL_PATH / settings.ALS_MODEL_PATTERN)
++            als_files = glob.glob(als_pattern)
++            
++            staged_als_user_factors = None
++            staged_als_item_factors = None
++            staged_als_user_mapping = None
++            staged_als_item_mapping = None
++            staged_als_reverse_item_mapping = None
++            
++            if als_files:
++                try:
++                    als_path = settings.get_als_model_path()
++                    with open(als_path, 'rb') as f:
++                        als_data = pickle.load(f)
++                    
++                    if not isinstance(als_data, dict):
++                        raise RuntimeError(f"ALS model data in {als_path} must be a dict")
++                    
++                    staged_als_user_factors = als_data.get('user_factors')
++                    staged_als_item_factors = als_data.get('item_factors')
++                    staged_als_user_mapping = als_data.get('user_mapping', {})
++                    staged_als_item_mapping = als_data.get('item_mapping', {})
++                    
++                    if staged_als_user_factors is None or staged_als_item_factors is None:
++                        raise RuntimeError(f"ALS model in {als_path} missing factors")
++                    
++                    staged_als_reverse_item_mapping = {v: k for k, v in staged_als_item_mapping.items()}
++                except Exception as e:
++                    raise RuntimeError(f"Failed to load ALS model: {e}") from e
++            else:
++                logger.info("ALS model files absent; model will be absent.")
++            
++            # 5. Stage Two-Tower model
++            two_tower_dir = settings.MODEL_PATH / settings.TWO_TOWER_MODEL_DIR
++            tt_model_path = two_tower_dir / settings.TWO_TOWER_MODEL_FILE
++            tt_config_path = two_tower_dir / settings.TWO_TOWER_CONFIG_FILE
++            tt_scalers_path = two_tower_dir / settings.TWO_TOWER_SCALERS_FILE
++            
++            tt_model_exists = tt_model_path.exists()
++            tt_config_exists = tt_config_path.exists()
++            tt_scalers_exists = tt_scalers_path.exists()
++            
++            staged_two_tower_model = None
++            staged_two_tower_config = None
++            staged_two_tower_scalers = None
++            staged_recipe_embeddings = None
++            staged_recipe_ids_tensor = None
++            staged_feature_service = None
++            
++            if tt_model_exists or tt_config_exists or tt_scalers_exists:
++                if not (tt_model_exists and tt_config_exists and tt_scalers_exists):
++                    missing = []
++                    if not tt_model_exists:
++                        missing.append(settings.TWO_TOWER_MODEL_FILE)
++                    if not tt_config_exists:
++                        missing.append(settings.TWO_TOWER_CONFIG_FILE)
++                    if not tt_scalers_exists:
++                        missing.append(settings.TWO_TOWER_SCALERS_FILE)
++                    raise RuntimeError(f"Two-Tower model files incomplete; missing: {missing}")
++                
++                try:
++                    with open(tt_config_path, 'rb') as f:
++                        staged_two_tower_config = pickle.load(f)
++                    
++                    required_config_keys = ['n_users', 'n_recipes', 'user_feature_dim', 'recipe_feature_dim']
++                    if not isinstance(staged_two_tower_config, dict) or not all(k in staged_two_tower_config for k in required_config_keys):
++                        raise RuntimeError(f"Two-Tower config in {tt_config_path} is invalid")
++                    
++                    with open(tt_scalers_path, 'rb') as f:
++                        staged_two_tower_scalers = pickle.load(f)
++                    
++                    staged_two_tower_model = TwoTowerModel(
++                        n_users=staged_two_tower_config['n_users'],
++                        n_recipes=staged_two_tower_config['n_recipes'],
++                        user_feature_dim=staged_two_tower_config['user_feature_dim'],
++                        recipe_feature_dim=staged_two_tower_config['recipe_feature_dim'],
++                        embedding_dim=staged_two_tower_config.get('embedding_dim', 128),
++                        hidden_dim=staged_two_tower_config.get('hidden_dim', 256)
++                    )
++                    
++                    state_dict = torch.load(tt_model_path, map_location=self.device)
++                    staged_two_tower_model.load_state_dict(state_dict)
++                    staged_two_tower_model.to(self.device)
++                    staged_two_tower_model.eval()
++                    
++                    from api.services.feature_service import FeatureService
++                    staged_feature_service = FeatureService(
++                        recipes_df,
++                        staged_two_tower_config,
++                        staged_two_tower_scalers
++                    )
++                    
++                    if settings.PRECOMPUTE_EMBEDDINGS and recipes_df is not None:
++                        recipe_ids = []
++                        recipe_indices = []
++                        for recipe_id in recipes_df['recipe_id'].values:
++                            if recipe_id in staged_recipe_id_mapping:
++                                recipe_ids.append(recipe_id)
++                                recipe_indices.append(staged_recipe_id_mapping[recipe_id])
++                        
++                        recipe_features_list = []
++                        for recipe_id in recipe_ids:
++                            features = staged_feature_service.get_recipe_features(recipe_id)
++                            recipe_features_list.append(features)
++                        
++                        staged_recipe_ids_tensor = torch.tensor(recipe_indices, dtype=torch.long, device=self.device)
++                        recipe_features_tensor = torch.tensor(
++                            np.array(recipe_features_list),
++                            dtype=torch.float32,
++                            device=self.device
++                        )
++                        with torch.no_grad():
++                            staged_recipe_embeddings = staged_two_tower_model.get_recipe_embedding(
++                                staged_recipe_ids_tensor,
++                                recipe_features_tensor
++                            )
++                except Exception as e:
++                    raise RuntimeError(f"Failed to load Two-Tower model: {e}") from e
++            else:
++                logger.info("Two-Tower model files absent; model will be absent.")
++            
++            # 6. Popularity scores
++            staged_popularity_scores = None
++            if recipes_df is not None:
++                if 'popularity_score' in recipes_df.columns:
++                    staged_popularity_scores = dict(
++                        zip(recipes_df['recipe_id'], recipes_df['popularity_score'])
++                    )
++                else:
++                    engagement_cols = ['view_count', 'save_count', 'like_count', 'avg_rating']
++                    available_cols = [col for col in engagement_cols if col in recipes_df.columns]
++                    if available_cols:
++                        scores = recipes_df[available_cols].fillna(0).copy()
++                        for col in available_cols:
++                            max_val = scores[col].max()
++                            if max_val > 0:
++                                scores[col] = scores[col] / max_val
++                        popularity = scores.mean(axis=1)
++                        staged_popularity_scores = dict(zip(recipes_df['recipe_id'], popularity))
++                    else:
++                        staged_popularity_scores = {
++                            rid: 1.0 for rid in recipes_df['recipe_id']
++                        }
++            
++            # 7. Atomic swap
++            self.user_id_mapping = staged_user_id_mapping
++            self.recipe_id_mapping = staged_recipe_id_mapping
++            self.reverse_recipe_mapping = staged_reverse_recipe_mapping
++            
++            self.als_user_factors = staged_als_user_factors
++            self.als_item_factors = staged_als_item_factors
++            self.als_user_mapping = staged_als_user_mapping
++            self.als_item_mapping = staged_als_item_mapping
++            self.als_reverse_item_mapping = staged_als_reverse_item_mapping
++            
++            self.two_tower_model = staged_two_tower_model
++            self.two_tower_config = staged_two_tower_config
++            self.two_tower_scalers = staged_two_tower_scalers
++            self.recipe_embeddings = staged_recipe_embeddings
++            self.recipe_ids_tensor = staged_recipe_ids_tensor
++            self.feature_service = staged_feature_service
++            
++            self.recipes_df = recipes_df
++            self.popularity_scores = staged_popularity_scores
++            
++            self._last_loaded_snapshot = current_snapshot
++            self._models_loaded = True
++            
++            logger.info("✅ All models reloaded successfully!")
++            return True
+     
+     def _load_mappings(self) -> None:
+         """Load user and recipe ID mappings."""
+diff --git a/ML_Backend/api/routes/__init__.py b/ML_Backend/api/routes/__init__.py
+index 7d25991..0fb7075 100644
+--- a/ML_Backend/api/routes/__init__.py
++++ b/ML_Backend/api/routes/__init__.py
+@@ -2,5 +2,6 @@
+ from .recommendations import router as recommendations_router
+ from .health import router as health_router
+ from .sync import router as sync_router
++from .models import router as models_router
+ 
+-__all__ = ["recommendations_router", "health_router", "sync_router"]
++__all__ = ["recommendations_router", "health_router", "sync_router", "models_router"]
+diff --git a/ML_Backend/api/routes/models.py b/ML_Backend/api/routes/models.py
+new file mode 100644
+index 0000000..40aebe6
+--- /dev/null
++++ b/ML_Backend/api/routes/models.py
+@@ -0,0 +1,51 @@
++"""
++Model management and reload endpoints.
++"""
++from typing import Dict
++from fastapi import APIRouter, HTTPException, status
++from api.models.model_loader import get_model_loader
++from api.services.cache_service import get_cache_service
++from api.services.recommendation_service import get_recommendation_service
++from api.utils.logger import get_logger
++from api.utils.metrics import metrics
++
++router = APIRouter(prefix="/api/models", tags=["models"])
++logger = get_logger(__name__)
++
++
++@router.post("/reload", response_model=Dict[str, bool])
++async def reload_models() -> Dict[str, bool]:
++    """
++    Hot-reload retrained models and processed-data files.
++    
++    When it returns 200, every recommendation endpoint answers exactly as a fresh start
++    on the model files present at that moment would, with the catalog the service started with
++    and an empty cache.
++    The response body is the models map that /api/health reports.
++    """
++    model_loader = get_model_loader()
++    cache_service = get_cache_service()
++    rec_service = get_recommendation_service()
++    
++    try:
++        reloaded = model_loader.reload()
++        if reloaded:
++            # Clear Redis cache
++            await cache_service.clear()
++            # Clear local recipe details cache and update feature service
++            rec_service.reinitialize()
++            # Update Prometheus metrics
++            status_map = model_loader.get_status()
++            for model_name, loaded in status_map.items():
++                metrics.model_loaded.labels(model=model_name).set(1 if loaded else 0)
++            logger.info("Models hot-reloaded successfully and cache cleared.")
++        else:
++            logger.info("No file changes detected since last load; state untouched.")
++        
++        return model_loader.get_status()
++    except Exception as e:
++        logger.error(f"Hot-reload failed: {e}")
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail=f"Hot-reload failed: {str(e)}"
++        )
+diff --git a/ML_Backend/api/services/cache_service.py b/ML_Backend/api/services/cache_service.py
+index 66f7214..54b8e6a 100644
+--- a/ML_Backend/api/services/cache_service.py
++++ b/ML_Backend/api/services/cache_service.py
+@@ -51,6 +51,19 @@ class CacheService:
+             self._connected = False
+             logger.info("Disconnected from Redis")
+     
++    async def clear(self) -> bool:
++        """Clear all cache entries."""
++        if not self._connected or not self.redis_client:
++            return False
++        
++        try:
++            await self.redis_client.flushdb()
++            logger.info("Cleared Redis cache")
++            return True
++        except Exception as e:
++            logger.warning(f"Cache clear failed: {e}")
++            return False
++    
+     def is_connected(self) -> bool:
+         """Check if connected to Redis."""
+         return self._connected
+diff --git a/ML_Backend/api/services/recommendation_service.py b/ML_Backend/api/services/recommendation_service.py
+index 468d449..b9cae8e 100644
+--- a/ML_Backend/api/services/recommendation_service.py
++++ b/ML_Backend/api/services/recommendation_service.py
+@@ -112,6 +112,24 @@ class RecommendationService:
+             self._initialized = True
+             logger.info("RecommendationService initialized")
+     
++    def reinitialize(self) -> None:
++        """Reinitialize feature service and clear local cache after model reload."""
++        self._recipe_cache.clear()
++        if self.model_loader.recipes_df is not None and self.model_loader.two_tower_config:
++            self.feature_service = self.model_loader.get_feature_service()
++            if self.feature_service is None:
++                self.feature_service = FeatureService(
++                    self.model_loader.recipes_df,
++                    self.model_loader.two_tower_config,
++                    self.model_loader.two_tower_scalers or {}
++                )
++            self._initialized = True
++            logger.info("RecommendationService reinitialized")
++        else:
++            self.feature_service = None
++            self._initialized = False
++            logger.info("RecommendationService reset (no Two-Tower model)")
++    
+     async def get_recommendations(
+         self,
+         user_id: int,
+diff --git a/ML_Backend/tests/test_reload.py b/ML_Backend/tests/test_reload.py
+new file mode 100644
+index 0000000..e58d52f
+--- /dev/null
++++ b/ML_Backend/tests/test_reload.py
+@@ -0,0 +1,253 @@
++"""
++Tests for model hot-reloading endpoint (POST /api/models/reload).
++"""
++import copy
++import os
++import pickle
++import shutil
++from pathlib import Path
++import pytest
++import torch
++from fastapi.testclient import TestClient
++
++from api.main import app
++from api.config.settings import settings
++from api.models.model_loader import get_model_loader
++from api.services.cache_service import get_cache_service
++from api.services.recommendation_service import get_recommendation_service
++
++
++@pytest.fixture(scope="module")
++def client():
++    """Create test client with lifespan context."""
++    with TestClient(app) as c:
++        yield c
++
++
++class TestModelReload:
++    """Test suite for POST /api/models/reload."""
++
++    def test_reload_no_changes(self, client):
++        """Test reload when no files have changed."""
++        loader = get_model_loader()
++        if not loader.is_loaded():
++            loader.load_models()
++
++        # Seed cache by making a recommendation request
++        if loader.user_id_mapping:
++            user_id = list(loader.user_id_mapping.keys())[0]
++            # First call -> cache miss
++            res1 = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++            assert res1.status_code == 200
++            
++            # Second call -> cache hit
++            res2 = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++            assert res2.status_code == 200
++            assert res2.json()["cached"] is True
++
++        # Call reload
++        reload_res = client.post("/api/models/reload")
++        assert reload_res.status_code == 200
++
++        # Response body must match /api/health's models map
++        health_res = client.get("/api/health")
++        assert health_res.status_code == 200
++        health_models = health_res.json()["models"]
++        assert reload_res.json() == health_models
++
++        # Since no files changed, cached answers must be preserved
++        if loader.user_id_mapping:
++            res3 = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++            assert res3.status_code == 200
++            assert res3.json()["cached"] is True
++
++    def test_reload_with_file_change_clears_cache(self, client, tmp_path, monkeypatch):
++        """Test that modifying a model file causes reload to succeed and clears cache."""
++        loader = get_model_loader()
++        if not loader.is_loaded():
++            loader.load_models()
++
++        # Setup temporary model and processed dirs
++        orig_model_dir = Path(settings.MODEL_PATH)
++        orig_processed_dir = Path(settings.PROCESSED_PATH)
++
++        tmp_models = tmp_path / "models"
++        tmp_processed = tmp_path / "processed"
++        shutil.copytree(orig_model_dir, tmp_models)
++        shutil.copytree(orig_processed_dir, tmp_processed)
++
++        monkeypatch.setattr(settings, "MODEL_PATH", tmp_models)
++        monkeypatch.setattr(settings, "PROCESSED_PATH", tmp_processed)
++
++        # Baseline reload to sync snapshot with tmp dirs
++        init_res = client.post("/api/models/reload")
++        assert init_res.status_code == 200
++
++        # Populate cache
++        user_id = list(loader.user_id_mapping.keys())[0]
++        client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        cached_check = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        assert cached_check.json()["cached"] is True
++
++        # Change a model file's content (e.g. re-save two_tower_model weights with identical or slightly modified values)
++        tt_model_file = tmp_models / "two_tower" / "two_tower_model.pth"
++        weights = torch.load(tt_model_file, map_location="cpu")
++        torch.save(weights, tt_model_file)
++
++        # Reload
++        reload_res = client.post("/api/models/reload")
++        assert reload_res.status_code == 200
++        assert reload_res.json() == client.get("/api/health").json()["models"]
++
++        # Cache must have been cleared, so next request is uncached (cached=False)
++        fresh_check = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        assert fresh_check.status_code == 200
++        assert fresh_check.json()["cached"] is False
++
++    def test_reload_when_model_removed(self, client, tmp_path, monkeypatch):
++        """Test that a removed model becomes absent afterwards."""
++        loader = get_model_loader()
++        if not loader.is_loaded():
++            loader.load_models()
++
++        tmp_models = tmp_path / "models"
++        tmp_processed = tmp_path / "processed"
++        shutil.copytree(Path(settings.MODEL_PATH), tmp_models)
++        shutil.copytree(Path(settings.PROCESSED_PATH), tmp_processed)
++
++        monkeypatch.setattr(settings, "MODEL_PATH", tmp_models)
++        monkeypatch.setattr(settings, "PROCESSED_PATH", tmp_processed)
++
++        # Remove ALS model
++        for f in tmp_models.glob("als_model_*.pkl"):
++            f.unlink()
++
++        # Reload
++        res = client.post("/api/models/reload")
++        assert res.status_code == 200
++        models_status = res.json()
++        assert models_status["als"] is False
++        assert models_status["two_tower"] is True
++
++        # Health endpoint must reflect this
++        health_status = client.get("/api/health").json()["models"]
++        assert health_status["als"] is False
++        assert health_status["two_tower"] is True
++
++        # Now remove Two-Tower as well
++        shutil.rmtree(tmp_models / "two_tower")
++        res2 = client.post("/api/models/reload")
++        assert res2.status_code == 200
++        models_status2 = res2.json()
++        assert models_status2["als"] is False
++        assert models_status2["two_tower"] is False
++        assert models_status2["embeddings_precomputed"] is False
++
++        # Recommendations should now fallback to popularity
++        user_id = list(loader.user_id_mapping.keys())[0]
++        pop_res = client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        assert pop_res.status_code == 200
++        assert pop_res.json()["model_used"] == "popularity"
++
++    def test_reload_fails_when_mappings_missing(self, client, tmp_path, monkeypatch):
++        """Test that reload returns 5xx when mappings file is missing and changes nothing."""
++        loader = get_model_loader()
++        if not loader.is_loaded():
++            loader.load_models()
++
++        tmp_models = tmp_path / "models"
++        tmp_processed = tmp_path / "processed"
++        shutil.copytree(Path(settings.MODEL_PATH), tmp_models)
++        shutil.copytree(Path(settings.PROCESSED_PATH), tmp_processed)
++
++        monkeypatch.setattr(settings, "MODEL_PATH", tmp_models)
++        monkeypatch.setattr(settings, "PROCESSED_PATH", tmp_processed)
++
++        # Sync snapshot
++        client.post("/api/models/reload")
++        status_before = client.get("/api/health").json()["models"]
++
++        # Cache a result
++        user_id = list(loader.user_id_mapping.keys())[0]
++        client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        assert client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5}).json()["cached"] is True
++
++        # Delete mappings.pkl
++        (tmp_processed / "mappings.pkl").unlink()
++
++        # Reload must fail with 5xx
++        res = client.post("/api/models/reload")
++        assert res.status_code >= 500
++
++        # /api/health must remain unchanged
++        status_after = client.get("/api/health").json()["models"]
++        assert status_after == status_before
++
++        # Cached answers must remain intact
++        assert client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5}).json()["cached"] is True
++
++    def test_reload_fails_when_file_corrupt(self, client, tmp_path, monkeypatch):
++        """Test that reload returns 5xx when a file is corrupted and changes nothing."""
++        loader = get_model_loader()
++        if not loader.is_loaded():
++            loader.load_models()
++
++        tmp_models = tmp_path / "models"
++        tmp_processed = tmp_path / "processed"
++        shutil.copytree(Path(settings.MODEL_PATH), tmp_models)
++        shutil.copytree(Path(settings.PROCESSED_PATH), tmp_processed)
++
++        monkeypatch.setattr(settings, "MODEL_PATH", tmp_models)
++        monkeypatch.setattr(settings, "PROCESSED_PATH", tmp_processed)
++
++        client.post("/api/models/reload")
++        status_before = client.get("/api/health").json()["models"]
++
++        user_id = list(loader.user_id_mapping.keys())[0]
++        client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5})
++        assert client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5}).json()["cached"] is True
++
++        # Corrupt Two-Tower model file
++        with open(tmp_models / "two_tower" / "two_tower_model.pth", "wb") as f:
++            f.write(b"NOT_A_VALID_MODEL_FILE")
++
++        res = client.post("/api/models/reload")
++        assert res.status_code >= 500
++
++        # Health and cache unchanged
++        status_after = client.get("/api/health").json()["models"]
++        assert status_after == status_before
++        assert client.post("/api/recommendations/recipes", json={"user_id": user_id, "top_k": 5}).json()["cached"] is True
++
++    def test_reload_fails_when_two_tower_partially_missing(self, client, tmp_path, monkeypatch):
++        """Test that reload returns 5xx when some Two-Tower files are present but companion files are missing."""
++        tmp_models = tmp_path / "models"
++        tmp_processed = tmp_path / "processed"
++        shutil.copytree(Path(settings.MODEL_PATH), tmp_models)
++        shutil.copytree(Path(settings.PROCESSED_PATH), tmp_processed)
++
++        monkeypatch.setattr(settings, "MODEL_PATH", tmp_models)
++        monkeypatch.setattr(settings, "PROCESSED_PATH", tmp_processed)
++
++        client.post("/api/models/reload")
++
++        # Delete model_config.pkl but keep two_tower_model.pth
++        (tmp_models / "two_tower" / "model_config.pkl").unlink()
++
++        res = client.post("/api/models/reload")
++        assert res.status_code >= 500
++
++    def test_catalog_stays_as_loaded_at_startup(self, client, tmp_path, monkeypatch):
++        """Test that reload does not reload catalog (DATA_PATH/recipes.csv)."""
++        loader = get_model_loader()
++        orig_recipes_df = loader.recipes_df.copy()
++
++        # Temporarily point DATA_PATH to a non-existent or modified directory
++        empty_data = tmp_path / "data"
++        empty_data.mkdir()
++        monkeypatch.setattr(settings, "DATA_PATH", empty_data)
++
++        # Reload should succeed and not touch recipes_df
++        res = client.post("/api/models/reload")
++        assert res.status_code == 200
++        assert len(loader.recipes_df) == len(orig_recipes_df)
