@@ -1,0 +1,97 @@
+diff --git a/ML_Backend/api/routes/recommendations.py b/ML_Backend/api/routes/recommendations.py
+index 54c9f5a..f32714f 100644
+--- a/ML_Backend/api/routes/recommendations.py
++++ b/ML_Backend/api/routes/recommendations.py
+@@ -50,6 +50,7 @@ async def get_recipe_recommendations(request: RecipeRecommendationRequest) -> Re
+         recommendations, model_used, cached, latency_ms = await recommendation_service.get_recommendations(
+             user_id=request.user_id,
+             top_k=request.top_k,
++            offset=request.offset,
+             exclude_recipe_ids=request.exclude_recipe_ids,
+             filters=request.filters,
+             apply_diversity=request.apply_diversity,
+diff --git a/ML_Backend/api/schemas/request.py b/ML_Backend/api/schemas/request.py
+index d92989e..eb0847b 100644
+--- a/ML_Backend/api/schemas/request.py
++++ b/ML_Backend/api/schemas/request.py
+@@ -1,6 +1,6 @@
+ """Request schemas for ML Backend API."""
+ from typing import List, Optional
+-from pydantic import BaseModel, Field, field_validator
++from pydantic import BaseModel, Field, field_validator, model_validator
+ 
+ 
+ class RecipeFilters(BaseModel):
+@@ -30,11 +30,18 @@ class RecipeRecommendationRequest(BaseModel):
+     """Request model for recipe recommendations."""
+     user_id: int = Field(..., description="User ID for personalized recommendations", ge=1)
+     top_k: int = Field(10, description="Number of recommendations to return", ge=1, le=100)
++    offset: int = Field(0, description="Number of ranked recipes to skip", ge=0)
+     exclude_recipe_ids: List[int] = Field(default_factory=list, description="Recipe IDs to exclude from recommendations")
+     filters: Optional[RecipeFilters] = Field(None, description="Optional filters for recommendations")
+     apply_diversity: bool = Field(True, description="Apply MMR diversity to recommendations")
+     diversity_weight: Optional[float] = Field(None, description="Diversity weight (0-1, higher=more diverse)", ge=0.0, le=1.0)
+     
++    @model_validator(mode="after")
++    def check_offset(self) -> "RecipeRecommendationRequest":
++        if self.offset + self.top_k > 100:
++            raise ValueError("offset + top_k cannot exceed 100")
++        return self
++
+     model_config = {"json_schema_extra": {
+         "example": {
+             "user_id": 123,
+diff --git a/ML_Backend/api/services/recommendation_service.py b/ML_Backend/api/services/recommendation_service.py
+index 468d449..99df507 100644
+--- a/ML_Backend/api/services/recommendation_service.py
++++ b/ML_Backend/api/services/recommendation_service.py
+@@ -116,6 +116,7 @@ class RecommendationService:
+         self,
+         user_id: int,
+         top_k: int = 10,
++        offset: int = 0,
+         exclude_recipe_ids: Optional[List[int]] = None,
+         filters: Optional[RecipeFilters] = None,
+         apply_diversity: bool = True,
+@@ -148,6 +149,7 @@ class RecommendationService:
+             "recommendations:user",
+             user_id=user_id,
+             top_k=top_k,
++            offset=offset,
+             exclude=exclude_recipe_ids,
+             filters=filters.model_dump() if filters else None
+         )
+@@ -164,8 +166,9 @@ class RecommendationService:
+         metrics.cache_miss_count.labels(cache_type="recommendations").inc()
+         
+         # Generate recommendations with fallback
++        fetch_k = offset + top_k
+         recipe_ids, scores, model_used = await self._generate_with_fallback(
+-            user_id, top_k * 3, exclude_recipe_ids  # Over-fetch for filtering
++            user_id, fetch_k * 3, exclude_recipe_ids  # Over-fetch for filtering
+         )
+         
+         # Apply filters
+@@ -173,16 +176,18 @@ class RecommendationService:
+             recipe_ids, scores = self._apply_filters(recipe_ids, scores, filters)
+         
+         # Apply diversity if requested
+-        if apply_diversity and len(recipe_ids) > top_k:
++        if apply_diversity and len(recipe_ids) > fetch_k:
+             diversity_lambda = diversity_weight if diversity_weight is not None else settings.MMR_DIVERSITY_WEIGHT
+             recipe_ids, scores = self._apply_mmr_diversity(
+-                recipe_ids, scores, top_k, diversity_lambda
++                recipe_ids, scores, fetch_k, diversity_lambda
+             )
+         else:
+-            recipe_ids = recipe_ids[:top_k]
+-            scores = scores[:top_k]
++            recipe_ids = recipe_ids[:fetch_k]
++            scores = scores[:fetch_k]
+         
+         # Build recommendation objects
++        recipe_ids = recipe_ids[offset:offset + top_k]
++        scores = scores[offset:offset + top_k]
+         recommendations = self._build_recommendations(recipe_ids, scores, model_used)
+         
+         # Cache results

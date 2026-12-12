@@ -1,0 +1,14 @@
+{
+ "about": "Typed edits to existing recipes: popularity_score, cook_time, cuisine and difficulty, each value already of its column's type.",
+ "checkpoints": [1],
+ "syncs": [
+  {"recipes": [
+   {"recipe_id": 1015, "popularity_score": 0.9416},
+   {"recipe_id": 1197, "popularity_score": 0.1046},
+   {"recipe_id": 1275, "cook_time": 112},
+   {"recipe_id": 1004, "cuisine": "Thai", "difficulty": "Hard"},
+   {"recipe_id": 1284, "cook_time": 25},
+   {"recipe_id": 1250, "popularity_score": 0.4436}
+  ]}
+ ]
+}

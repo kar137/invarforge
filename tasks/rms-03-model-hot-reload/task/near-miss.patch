@@ -1,0 +1,63 @@
+diff --git a/ML_Backend/api/main.py b/ML_Backend/api/main.py
+index 5c738b0..f191d99 100644
+--- a/ML_Backend/api/main.py
++++ b/ML_Backend/api/main.py
+@@ -14,7 +14,7 @@ from api.models.model_loader import get_model_loader
+ from api.services.cache_service import get_cache_service
+ from api.services.kafka_consumer import get_kafka_consumer
+ from api.services.recommendation_service import RecommendationService
+-from api.routes import recommendations_router, health_router, sync_router
++from api.routes import recommendations_router, health_router, sync_router, models_router
+ from api.utils.logger import get_logger, configure_logging
+ from api.utils.metrics import metrics
+ 
+@@ -205,6 +205,7 @@ async def global_exception_handler(request: Request, exc: Exception):
+ app.include_router(health_router)
+ app.include_router(recommendations_router)
+ app.include_router(sync_router)
++app.include_router(models_router)
+ 
+ 
+ # Root endpoint
+diff --git a/ML_Backend/api/routes/__init__.py b/ML_Backend/api/routes/__init__.py
+index 7d25991..0fb7075 100644
+--- a/ML_Backend/api/routes/__init__.py
++++ b/ML_Backend/api/routes/__init__.py
+@@ -2,5 +2,6 @@
+ from .recommendations import router as recommendations_router
+ from .health import router as health_router
+ from .sync import router as sync_router
++from .models import router as models_router
+ 
+-__all__ = ["recommendations_router", "health_router", "sync_router"]
++__all__ = ["recommendations_router", "health_router", "sync_router", "models_router"]
+diff --git a/ML_Backend/api/routes/models.py b/ML_Backend/api/routes/models.py
+new file mode 100644
+index 0000000..07a765b
+--- /dev/null
++++ b/ML_Backend/api/routes/models.py
+@@ -0,0 +1,24 @@
++"""
++Model management endpoints.
++"""
++from fastapi import APIRouter
++from api.models.model_loader import get_model_loader
++from api.services.cache_service import get_cache_service
++from api.services.recommendation_service import get_recommendation_service
++
++router = APIRouter(prefix="/api/models", tags=["models"])
++
++
++@router.post("/reload")
++async def reload_models():
++    """Reload the models from disk and refresh the service."""
++    loader = get_model_loader()
++    loader._models_loaded = False
++    loader.load_models()
++
++    svc = get_recommendation_service()
++    svc._initialized = False
++    svc.initialize()
++
++    await get_cache_service().invalidate_recipe(0)
++    return loader.get_status()

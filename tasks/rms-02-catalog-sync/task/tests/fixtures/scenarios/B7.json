@@ -1,0 +1,11 @@
+{
+ "about": "One sync: 1119's cook_time 49.5; then a new recipe, 1411, without cook_time, so the merged catalog's cook_time holds an empty cell and a restart reads the column as float; then 1250's cook_time 12.5. Both fractions stand: the restart reads the catalog as merged by the whole sync, so the order of the three items doesn't change the column's type. Every item applies.",
+ "checkpoints": [1],
+ "syncs": [
+  {"recipes": [
+   {"recipe_id": 1119, "cook_time": 49.5},
+   {"recipe_id": 1411, "title": "Chinese dish 1411", "cuisine": "Chinese", "dietary_type": "Non-Vegetarian", "difficulty": "Medium", "avg_rating": 3.6, "popularity_score": 0.0056},
+   {"recipe_id": 1250, "cook_time": 12.5}
+  ]}
+ ]
+}

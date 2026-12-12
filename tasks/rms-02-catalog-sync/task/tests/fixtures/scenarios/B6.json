@@ -1,0 +1,114 @@
+{
+ "about": "25 syncs drawn from seed 2601, mixing every case of B1-B5; every draw that would put two compared ranking decisions within 1.5e-4 of a tie was redrawn. Every item names its recipe by `recipe_id`, and no value is null. The battery is compared after syncs 5, 10, 15, 20 and 25.",
+ "seed": 2601,
+ "checkpoints": [5, 10, 15, 20, 25],
+ "syncs": [
+  {"recipes": [
+   {"recipe_id": 1412, "title": "American dish 1412", "cuisine": "American", "dietary_type": "Vegan", "cook_time": 47, "difficulty": "Hard", "avg_rating": 4.4, "popularity_score": 0.7586, "calories_per_serving": 746, "authorId": 3, "createdAt": "2026-10-19T08:00:00Z"},
+   {"recipe_id": 1237, "title": "Renamed dish 325"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1499, "title": "Thai dish 1499", "cuisine": "Thai", "dietary_type": "Vegan", "cook_time": 64, "difficulty": "Hard", "avg_rating": 3.4, "popularity_score": 0.8696},
+   {"recipe_id": 1306, "title": "Indian dish 1306", "cuisine": "Indian", "dietary_type": "Non-Vegetarian", "cook_time": 51, "difficulty": "Easy", "avg_rating": 4.2, "popularity_score": 0.1256},
+   {"recipe_id": 1159, "cook_time": 11}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1409, "title": "Japanese dish 1409", "cuisine": "Japanese", "dietary_type": "Non-Vegetarian", "cook_time": 75, "difficulty": "Hard", "avg_rating": 5.0, "popularity_score": 0.5366},
+   {"recipe_id": 1125, "cuisine": "Japanese"},
+   {"recipe_id": 1272, "cuisine": "Indian"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1074, "cook_time": 104}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1054, "cook_time": 25.0},
+   {"recipe_id": 1116, "cuisine": "Mexican"},
+   {"recipe_id": 1273, "difficulty": "Hard"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1176, "cuisine": "Japanese", "cook_time": "twenty"},
+   {"recipe_id": 1415, "title": "Indian dish 1415", "cuisine": "Indian", "dietary_type": "Vegan", "cook_time": 53, "difficulty": "Medium", "avg_rating": 3.8, "popularity_score": 0.6986},
+   {"recipe_id": 1163, "cook_time": 15}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1084, "cuisine": "Japanese"},
+   {"recipe_id": 1012, "difficulty": "Hard"},
+   {"recipe_id": 1254, "cook_time": 96}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1017, "cook_time": 98},
+   {"recipe_id": 1017, "cook_time": 117},
+   {"recipe_id": 1016, "avg_rating": 4.2}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1407, "title": "Indian dish 1407", "cuisine": "Indian", "dietary_type": "Vegan", "cook_time": 55, "difficulty": "Hard", "avg_rating": 3.5, "popularity_score": "high"},
+   {"recipe_id": 1145, "avg_rating": 3.9}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1298, "title": "Renamed dish 651"},
+   {"recipe_id": 1405, "title": "Mexican dish 1405", "cuisine": "Mexican", "dietary_type": "Vegetarian", "cook_time": 95, "difficulty": "Medium", "avg_rating": 4.2, "popularity_score": 0.7706}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1233, "cook_time": "25"},
+   {"recipe_id": 1069, "avg_rating": 3.0},
+   {"recipe_id": 1202, "cook_time": 34}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1309, "title": "American dish 1309", "cuisine": "American", "dietary_type": "Vegan", "cook_time": 104, "difficulty": "Hard", "avg_rating": 4.8, "popularity_score": 0.2036},
+   {"recipe_id": 1309, "difficulty": "Easy"},
+   {"recipe_id": 1203, "avg_rating": 4.1}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1271, "calories_per_serving": 767, "servings": 2, "description": "Weeknight dinner"},
+   {"recipe_id": 1410, "title": "Thai dish 1410", "cuisine": "Thai", "dietary_type": "Non-Vegetarian", "cook_time": 24, "difficulty": "Easy", "avg_rating": 4.1, "popularity_score": 0.1376}
+  ]},
+  {"recipes": [
+   {"title": "Unsaved draft", "cuisine": "Mexican", "popularity_score": 0.6686},
+   {"recipe_id": 1301, "title": "Japanese dish 1301", "cuisine": "Japanese", "dietary_type": "Vegetarian", "cook_time": 104, "difficulty": "Easy", "avg_rating": 4.4, "popularity_score": 0.9176}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1084, "cuisine": "Indian"},
+   {"recipe_id": 1248, "avg_rating": 4.1}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1193, "popularity_score": "0.97"},
+   {"recipe_id": 1419, "title": "Thai dish 1419", "cuisine": "Thai", "dietary_type": "Vegan", "cook_time": 10, "difficulty": "Medium", "avg_rating": 3.4, "popularity_score": 0.0356},
+   {"recipe_id": 1302, "title": "Thai dish 1302", "cuisine": "Thai", "dietary_type": "Vegan", "cook_time": 83, "difficulty": "Medium", "avg_rating": 4.1, "popularity_score": 0.2456}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1406, "title": "Indian dish 1406", "cuisine": "Indian", "dietary_type": "Vegan", "avg_rating": 3.6, "popularity_score": 0.2816},
+   {"recipe_id": 1413, "title": "Italian dish 1413", "cuisine": "Italian", "dietary_type": "Non-Vegetarian", "cook_time": 100, "difficulty": "Easy", "avg_rating": 4.2, "popularity_score": 0.8906},
+   {"recipe_id": 1407, "title": "Italian dish 1407", "cuisine": "Italian", "dietary_type": "Vegan", "cook_time": 46, "difficulty": "Medium", "avg_rating": 4.0, "popularity_score": 0.7766}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1308, "title": "Chinese dish 1308", "cuisine": "Chinese", "dietary_type": "Non-Vegetarian", "cook_time": 54, "difficulty": "Medium", "avg_rating": 3.7, "popularity_score": 0.3506},
+   {"recipe_id": 1308, "title": "Mexican dish 1308", "cuisine": "Mexican", "dietary_type": "Vegetarian", "cook_time": 11, "difficulty": "Hard", "avg_rating": 4.6, "popularity_score": 0.7616},
+   {"recipe_id": 1019, "cuisine": "Japanese"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1307, "title": "Chinese dish 1307", "cuisine": "Chinese", "dietary_type": "Vegetarian", "cook_time": 10, "difficulty": "Medium", "avg_rating": 3.2, "popularity_score": 0.2366}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1061, "avg_rating": 3.3},
+   {"recipe_id": 1183, "title": "Renamed dish 840"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1052, "title": "Renamed dish 280"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1100, "title": "Renamed dish 67"}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1152, "cook_time": 57},
+   {"recipe_id": 1157, "popularity_score": 0.0806}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1277, "difficulty": "Hard"},
+   {"recipe_id": 1310, "title": "Thai dish 1310", "cuisine": "Thai", "dietary_type": "Non-Vegetarian", "cook_time": 100, "difficulty": "Hard", "avg_rating": 4.8, "popularity_score": 0.9446}
+  ]},
+  {"recipes": [
+   {"recipe_id": 1089, "popularity_score": 0.3086},
+   {"recipe_id": 1222, "popularity_score": 0.8996}
+  ]}
+ ]
+}

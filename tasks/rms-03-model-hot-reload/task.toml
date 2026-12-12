@@ -1,0 +1,4 @@
+id = "rms-03-model-hot-reload"
+title = "Hot-reload retrained models"
+summary = "Add `POST /api/models/reload` so retrained model files take effect without a restart, equivalent to a fresh start, atomic on failure and a no-op when nothing changed."
+suite = "reload"

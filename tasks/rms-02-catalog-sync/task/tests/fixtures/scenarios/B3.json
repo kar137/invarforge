@@ -1,0 +1,11 @@
+{
+ "about": "New recipes: 1401 (unmapped, Thai, the highest popularity), 1303 (in the Two-Tower mapping but not the catalog; it becomes user 101's top recipe) and 1402 (unmapped, omitting cook_time and difficulty).",
+ "checkpoints": [1],
+ "syncs": [
+  {"recipes": [
+   {"recipe_id": 1401, "title": "Thai dish 1401", "cuisine": "Thai", "dietary_type": "Vegan", "cook_time": 25, "difficulty": "Easy", "avg_rating": 4.6, "popularity_score": 0.9566},
+   {"recipe_id": 1303, "title": "Japanese dish 1303", "cuisine": "Japanese", "dietary_type": "Vegetarian", "cook_time": 26, "difficulty": "Medium", "avg_rating": 4.2, "popularity_score": 0.8876},
+   {"recipe_id": 1402, "title": "Mexican dish 1402", "cuisine": "Mexican", "dietary_type": "Vegetarian", "avg_rating": 3.9, "popularity_score": 0.9236}
+  ]}
+ ]
+}

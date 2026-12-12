@@ -1,0 +1,54 @@
+diff --git a/ML_Backend/api/routes/sync.py b/ML_Backend/api/routes/sync.py
+index 77cf5a5..cfa9a1b 100644
+--- a/ML_Backend/api/routes/sync.py
++++ b/ML_Backend/api/routes/sync.py
+@@ -1,9 +1,11 @@
+ """
+ Data synchronization endpoints for updating cached user/recipe/interaction data.
+ """
++import pandas as pd
+ from fastapi import APIRouter, HTTPException, status
+ from api.schemas.request import SyncUsersRequest, SyncRecipesRequest, SyncInteractionsRequest
+ from api.schemas.response import SyncResponse
++from api.models.model_loader import get_model_loader
+ from api.services.cache_service import get_cache_service
+ from api.utils.logger import get_logger
+ 
+@@ -67,6 +69,7 @@ async def sync_recipes(request: SyncRecipesRequest) -> SyncResponse:
+     and invalidates relevant cache entries.
+     """
+     cache_service = get_cache_service()
++    model_loader = get_model_loader()
+     
+     try:
+         processed = 0
+@@ -77,6 +80,18 @@ async def sync_recipes(request: SyncRecipesRequest) -> SyncResponse:
+             try:
+                 recipe_id = recipe_data.get('recipe_id') or recipe_data.get('id')
+                 if recipe_id:
++                    # Merge the recipe into the in-memory catalog
++                    recipes_df = model_loader.recipes_df
++                    if recipes_df is not None:
++                        rows = recipes_df['recipe_id'] == recipe_id
++                        if rows.any():
++                            for col, value in recipe_data.items():
++                                if col in recipes_df.columns and col != 'recipe_id':
++                                    recipes_df.loc[rows, col] = value
++                        else:
++                            item = {**recipe_data, 'recipe_id': recipe_id}
++                            model_loader.recipes_df = pd.concat([recipes_df, pd.DataFrame([item])], ignore_index=True)
++
+                     # Invalidate recipe cache (affects all recommendations)
+                     await cache_service.invalidate_recipe(recipe_id)
+                     processed += 1
+@@ -89,6 +104,10 @@ async def sync_recipes(request: SyncRecipesRequest) -> SyncResponse:
+                 errors.append(f"Error processing recipe: {str(e)}")
+                 logger.error(f"Recipe sync error: {e}")
+         
++        # Popularity is derived from the catalog, so recompute it after the merge
++        if model_loader.recipes_df is not None:
++            model_loader._compute_popularity_scores()
++
+         return SyncResponse(
+             success=failed == 0,
+             items_processed=processed,

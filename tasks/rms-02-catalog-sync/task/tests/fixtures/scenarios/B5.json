@@ -1,0 +1,12 @@
+{
+ "about": "One sync of four items: one without an id; a valid cuisine with cook_time 'twenty'; a new recipe with popularity_score 'high'; and one valid edit. Only the last applies.",
+ "checkpoints": [1],
+ "syncs": [
+  {"recipes": [
+   {"title": "Thai dish draft", "cuisine": "Thai", "popularity_score": 0.9666},
+   {"recipe_id": 1284, "cuisine": "Thai", "cook_time": "twenty"},
+   {"recipe_id": 1405, "title": "Indian dish 1405", "cuisine": "Indian", "dietary_type": "Vegan", "cook_time": 30, "difficulty": "Easy", "avg_rating": 4.1, "popularity_score": "high"},
+   {"recipe_id": 1103, "difficulty": "Hard"}
+  ]}
+ ]
+}

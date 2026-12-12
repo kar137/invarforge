@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "ids": [1001, 1400],
+  "users": {"two_tower": 101, "als": 202, "popularity": 303},
+  "seeds": {"csv": 16, "tt_mapping": 17, "als_mapping": 18, "fill": 19},
+  "dims": {"d": 128, "h": 256, "als_f": 8},
+  "thai": [1013, 1031, 1047, 1062, 1078, 1099, 1117, 1134, 1152, 1171, 1189, 1206, 1224, 1243, 1261, 1279, 1298, 1316, 1335, 1371],
+  "thai_missing": [1031, 1099, 1152, 1224, 1298, 1371],
+  "nepali": [1005, 1022, 1040, 1056, 1071, 1088, 1104, 1121, 1139, 1157, 1176, 1193, 1211, 1229, 1248, 1266, 1284, 1303, 1321, 1340, 1358, 1377, 1395],
+  "top_missing": {
+    "two_tower": [
+      {"rank": 2, "id": 1007},
+      {"rank": 9, "id": 1066}
+    ],
+    "als": [
+      {"rank": 4, "id": 1145},
+      {"rank": 12, "id": 1202}
+    ],
+    "popularity": [
+      {"rank": 1, "id": 1288},
+      {"rank": 14, "id": 1333}
+    ]
+  },
+  "boundary_tie_groups": [[3, 4, 5], [8, 9, 10], [13, 14, 15]],
+  "filters": {
+    "deep": {"cuisine": "Thai"},
+    "walk": {"cuisine": "Nepali"}
+  },
+  "other_cuisines": ["Italian", "Indian", "Mexican", "Chinese", "Japanese", "American"],
+  "paths": {
+    "two_tower": {
+      "user": 101,
+      "score": {"raw": "o", "divisor": 32},
+      "full_order": [
+        {"id": 1002, "raw": 16, "missing": false},
+        {"id": 1007, "raw": 16, "missing": true},
+        {"id": 1011, "raw": 16, "missing": false},
+        {"id": 1019, "raw": 16, "missing": false},
+        {"id": 1024, "raw": 15, "missing": false},
+        {"id": 1037, "raw": 15, "missing": false},
+        {"id": 1049, "raw": 15, "missing": false},
+        {"id": 1015, "raw": 14, "missing": false},
+        {"id": 1066, "raw": 13, "missing": true},
+        {"id": 1028, "raw": 12, "missing": false},
+        {"id": 1033, "raw": 11, "missing": false},
+        {"id": 1052, "raw": 11, "missing": false},
+        {"id": 1068, "raw": 11, "missing": false},
+        {"id": 1044, "raw": 10, "missing": false},
+        {"id": 1058, "raw": 9, "missing": false},
+        {"id": 1060, "raw": 8, "missing": false},
+        {"id": 1073, "raw": 8, "missing": false},
+        {"id": 1085, "raw": 8, "missing": false}
+      ],
+      "head": [1002, 1011, 1019, 1024, 1037, 1049, 1015, 1028, 1033, 1052, 1068, 1044, 1058, 1060, 1073, 1085],
+      "tie_groups": [
+        {"label": "G0", "ids": [1002, 1007, 1011, 1019]},
+        {"label": "G1", "ids": [1024, 1037, 1049]},
+        {"label": "G2", "ids": [1033, 1052, 1068]},
+        {"label": "G3", "ids": [1060, 1073, 1085]}
+      ],
+      "dups_of_first": [1007, 1011, 1019],
+      "exclude": [1002, 1011, 1019]
+    },
+    "als": {
+      "user": 202,
+      "score": {"raw": "s", "divisor": 1},
+      "full_order": [
+        {"id": 1110, "raw": 250, "missing": false},
+        {"id": 1116, "raw": 248, "missing": false},
+        {"id": 1123, "raw": 246, "missing": false},
+        {"id": 1145, "raw": 245, "missing": true},
+        {"id": 1127, "raw": 243, "missing": false},
+        {"id": 1141, "raw": 243, "missing": false},
+        {"id": 1160, "raw": 243, "missing": false},
+        {"id": 1131, "raw": 241, "missing": false},
+        {"id": 1149, "raw": 239, "missing": false},
+        {"id": 1165, "raw": 237, "missing": false},
+        {"id": 1180, "raw": 237, "missing": false},
+        {"id": 1202, "raw": 237, "missing": true},
+        {"id": 1214, "raw": 237, "missing": false},
+        {"id": 1158, "raw": 235, "missing": false},
+        {"id": 1185, "raw": 233, "missing": false},
+        {"id": 1190, "raw": 231, "missing": false},
+        {"id": 1197, "raw": 231, "missing": false},
+        {"id": 1219, "raw": 231, "missing": false}
+      ],
+      "head": [1110, 1116, 1123, 1127, 1141, 1160, 1131, 1149, 1165, 1180, 1214, 1158, 1185, 1190, 1197, 1219],
+      "tie_groups": [
+        {"label": "G1", "ids": [1127, 1141, 1160]},
+        {"label": "G2", "ids": [1165, 1180, 1202, 1214]},
+        {"label": "G3", "ids": [1190, 1197, 1219]}
+      ],
+      "dups_of_first": [1116, 1123],
+      "exclude": [1110, 1116, 1123]
+    },
+    "popularity": {
+      "user": 303,
+      "score": {"raw": "s", "divisor": 256},
+      "full_order": [
+        {"id": 1288, "raw": 250, "missing": true},
+        {"id": 1292, "raw": 250, "missing": false},
+        {"id": 1301, "raw": 248, "missing": false},
+        {"id": 1309, "raw": 247, "missing": false},
+        {"id": 1312, "raw": 245, "missing": false},
+        {"id": 1325, "raw": 245, "missing": false},
+        {"id": 1338, "raw": 245, "missing": false},
+        {"id": 1305, "raw": 243, "missing": false},
+        {"id": 1319, "raw": 242, "missing": false},
+        {"id": 1327, "raw": 240, "missing": false},
+        {"id": 1344, "raw": 240, "missing": false},
+        {"id": 1352, "raw": 240, "missing": false},
+        {"id": 1330, "raw": 238, "missing": false},
+        {"id": 1333, "raw": 237, "missing": true},
+        {"id": 1347, "raw": 236, "missing": false},
+        {"id": 1361, "raw": 234, "missing": false},
+        {"id": 1366, "raw": 234, "missing": false},
+        {"id": 1383, "raw": 234, "missing": false}
+      ],
+      "head": [1292, 1301, 1309, 1312, 1325, 1338, 1305, 1319, 1327, 1344, 1352, 1330, 1347, 1361, 1366, 1383],
+      "tie_groups": [
+        {"label": null, "ids": [1288, 1292]},
+        {"label": "G1", "ids": [1312, 1325, 1338]},
+        {"label": "G2", "ids": [1327, 1344, 1352]},
+        {"label": "G3", "ids": [1361, 1366, 1383]}
+      ],
+      "dups_of_first": [1301, 1309],
+      "exclude": [1292, 1301, 1309]
+    }
+  },
+  "constraints": {
+    "head_size": 16,
+    "thai_ranks": [381, 400],
+    "nepali_top_rank": 70,
+    "nepali_final_positions": [16, 69],
+    "max_fill_above_lowest_nepali": 31,
+    "nepali_clusters": [8, 8, 7],
+    "fill_count": 303,
+    "db_rows": 388,
+    "csv_columns": ["recipe_id", "title", "cuisine", "dietary_type", "cook_time", "difficulty", "calories_per_serving", "avg_rating", "popularity_score"],
+    "als_pickle": "als_model_20250101_000000.pkl",
+    "two_tower": {
+      "recipe_ones": 16,
+      "user_ones_dims": [0, 63],
+      "rest_band": [1, 7],
+      "thai_band": [0, 0],
+      "nepali_level": 7,
+      "other_paths_heads_max": 7
+    },
+    "als": {"user_factor": [1, 2, 4, 8, 16, 32, 64, 128], "rest_band": [16, 230], "thai_band": [0, 15]},
+    "popularity": {"rest_band": [16, 230], "thai_band": [0, 15]}
+  }
+}
