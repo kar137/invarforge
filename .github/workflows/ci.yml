@@ -2,17 +2,30 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      validate:
+        description: "Also build the images and run scripts/validate.sh (slow)"
+        type: boolean
+        default: false
 
 jobs:
-  harness:
+  structure:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e '.[dev]'
+      - run: pip install pytest ruff
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
-      - run: rmsbench verify-base
+
+  validate:
+    if: github.event_name == 'workflow_dispatch' && inputs.validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/validate.sh
