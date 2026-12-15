@@ -1,13 +1,58 @@
-# Tooling configuration only: this repository is a set of Harbor tasks, not an installable package.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "invarforge"
+dynamic = ["version"]
+description = "Behavioural SWE environments for evaluating and training coding agents."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.15",
+]
+
+[project.scripts]
+invarforge = "invarforge.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "pip-audit>=2.7",
+    "pre-commit>=4.0",
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[tool.hatch.version]
+path = "src/invarforge/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/invarforge"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q --strict-markers"
+markers = [
+    "unit: fast, Docker-free tests",
+    "integration: needs a running Docker daemon",
+    "slow: takes more than a few seconds",
+]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
-extend-exclude = ["tasks", "runs"]  # task contents are pinned fixtures and recorded outputs
+target-version = "py312"
+# Task contents are pinned fixtures, runs are recorded outputs, codebases are the pinned application.
+extend-exclude = ["tasks", "runs", "codebases"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "N", "S", "T20", "PL"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+python_version = "3.12"
