@@ -10,7 +10,7 @@ set -uo pipefail
 TESTS=/tests
 LOG=/logs/verifier
 BASE=/opt/rmsbase/base.git
-BASE_TREE=71e3a9810903b39cc9174a2bd7a9dcdf65d02e4f
+BASE_TREE=12bc475dff77ef283b0592c726e32373e1f7d68a
 SUITE=sync
 
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME=/root

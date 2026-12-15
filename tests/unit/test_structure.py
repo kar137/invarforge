@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -12,18 +11,21 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
+
+from invarforge.cli import app
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK_DIRS = sorted(p for p in (ROOT / "tasks").iterdir() if p.is_dir())
-BASE_TREE = "71e3a9810903b39cc9174a2bd7a9dcdf65d02e4f"
+CODEBASE = ROOT / "codebases" / "rms"
+BASE_TREE = (CODEBASE / "BASE_TREE").read_text().strip()
+MAX_CODEBASE_BYTES = 5_000_000
 REQUIRED = [
     "instruction.md",
     "task.toml",
     "environment/Dockerfile",
     "environment/.dockerignore",
-    "environment/repo/ML_Backend/api/main.py",
     "environment/rms/devdata.py",
-    "environment/rms/services.sh",
     "tests/test.sh",
     "tests/run_checks.sh",
     "tests/near-miss.patch",
@@ -39,15 +41,6 @@ needs_git = pytest.mark.skipif(GIT is None, reason="git not installed")
 
 def ids(paths):
     return [p.name for p in paths]
-
-
-def digest_tree(root: Path) -> str:
-    h = hashlib.sha256()
-    for p in sorted(root.rglob("*")):
-        if p.is_file():
-            h.update(str(p.relative_to(root)).encode() + b"\0")
-            h.update(p.read_bytes() + b"\0")
-    return h.hexdigest()
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -69,7 +62,7 @@ def golden_patch(task: Path) -> str:
 def base_repo(tmp_path_factory) -> Path:
     """The codebase committed exactly as the Dockerfile does it."""
     dst = tmp_path_factory.mktemp("base") / "repo"
-    shutil.copytree(TASK_DIRS[0] / "environment" / "repo", dst, symlinks=True)
+    shutil.copytree(CODEBASE / "src", dst, symlinks=True)
     git(dst, "init", "-q", "-b", "main")
     git(dst, "add", "-A", "--force")
     git(dst, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
@@ -128,19 +121,40 @@ def test_hidden_material_is_not_in_the_agent_environment(task):
     env = task / "environment"
     names = {p.name for p in env.rglob("*")}
     assert not names & {"near-miss.patch", "rubric.md", "golden.patch", "solve.sh", "run_checks.sh"}
-    assert not (env / "repo" / "task").exists()
-    assert not (env / "repo" / "solution").exists()
+    assert not (CODEBASE / "src" / "task").exists()
+    assert not (CODEBASE / "src" / "solution").exists()
 
 
-def test_every_task_ships_the_same_codebase():
-    digests = {t.name: digest_tree(t / "environment" / "repo") for t in TASK_DIRS}
-    assert len(set(digests.values())) == 1, digests
+def test_the_codebase_exists_once_and_is_small():
+    copies = [t.name for t in TASK_DIRS if (t / "environment" / "repo").exists()]
+    assert not copies, f"tasks must not carry their own copy of the codebase: {copies}"
+    size = sum(f.stat().st_size for f in (CODEBASE / "src").rglob("*") if f.is_file())
+    assert size < MAX_CODEBASE_BYTES, f"codebases/rms/src is {size} bytes"
+
+
+@pytest.mark.parametrize("task", TASK_DIRS, ids=ids(TASK_DIRS))
+def test_only_task_specific_runtime_files_stay_in_the_task(task):
+    kept = sorted(p.name for p in (task / "environment" / "rms").iterdir())
+    assert kept == ["devdata.py"], "shared runtime files belong in codebases/rms/runtime"
 
 
 @pytest.mark.parametrize("task", TASK_DIRS, ids=ids(TASK_DIRS))
 def test_pinned_tree_is_consistent(task):
-    for f in ("environment/Dockerfile", "tests/run_checks.sh"):
-        assert BASE_TREE in (task / f).read_text(), f"{f} does not pin {BASE_TREE}"
+    assert f"BASE_TREE={BASE_TREE}\n" in (task / "tests/run_checks.sh").read_text()
+    dockerfile = (task / "environment/Dockerfile").read_text()
+    assert BASE_TREE not in dockerfile, "the tree id is pinned by the base image build, not here"
+    assert dockerfile.startswith("FROM "), "a task image starts from the shared base image"
+
+
+def test_base_image_build_reads_the_tree_from_a_build_arg():
+    dockerfile = (CODEBASE / "Dockerfile").read_text()
+    assert "ARG BASE_TREE" in dockerfile
+    assert BASE_TREE not in dockerfile
+
+
+def test_tasks_agree_with_the_base():
+    result = CliRunner().invoke(app, ["tasks", "sync", "--check", "--root", str(ROOT)])
+    assert result.exit_code == 0, result.output
 
 
 @needs_git
