@@ -5,6 +5,7 @@
 #
 # Uses scripts/grade_patch.sh, so it needs Docker. Exit 0 iff every expectation holds.
 set -uo pipefail
+echo "scripts/validate.sh is deprecated: use 'invarforge validate [task ...]' (removed in the next minor release)" >&2
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 tasks=("$@")
