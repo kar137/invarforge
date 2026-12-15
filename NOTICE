@@ -1,4 +1,4 @@
-RMS-Bench
+InvarForge
 
 Each task's `environment/repo` is a vendored snapshot of the "Recipe Management System" application
 (FastAPI ML backend, Java backend, React frontend) at a pinned base commit. It
