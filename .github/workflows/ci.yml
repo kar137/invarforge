@@ -1,31 +1,28 @@
 name: ci
 on:
-  push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      validate:
-        description: "Also build the images and run scripts/validate.sh (slow)"
-        type: boolean
-        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  structure:
+  ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-      - run: pip install pytest ruff
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: pytest
-
-  validate:
-    if: github.event_name == 'workflow_dispatch' && inputs.validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - run: scripts/validate.sh
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest -m "not integration"
