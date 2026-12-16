@@ -1,4 +1,4 @@
-FROM invarforge-rms-base:local
+FROM ghcr.io/kar137/invarforge-rms-base@sha256:f3cb41e75ea57969f60127e93f9ee69d751b8e62f80e00d165e90e8c84dcd1a9
 
 # The synthetic models and data this task's checks run against, then the same build-time smoke test
 # the base image used to run: load the dev database and run the repository's own tests once.
