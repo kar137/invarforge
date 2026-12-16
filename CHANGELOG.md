@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.0.0] - 2026-12-15
+## [1.0.0] - 2026-12-16
 
 The first release under the name InvarForge. The repository was published before as RMS-Bench
 (`github.com/kar137/rms-bench`, `v0.1.0`); GitHub redirects the old URL once the repository is
