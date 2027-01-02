@@ -3,6 +3,11 @@
 All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+* Package the source snapshot in each task environment as a ZIP under 1 MB and move base-image
+  build assets to `base-image/`; remove the redundant `codebases/` directory.
+
 ## [1.0.0] - 2026-12-16
 
 The first release under the name InvarForge. The repository was published before as RMS-Bench

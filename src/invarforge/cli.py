@@ -66,7 +66,7 @@ def tasks_sync(
         Path | None, typer.Option("--root", help="Repository root (default: found from the cwd).")
     ] = None,
 ) -> None:
-    """Make every task agree with codebases/rms: the base tree id and the base image."""
+    """Make every task agree with base-image: the base tree id and the base image."""
     if image is not None and (local or check):
         raise _fail("--image cannot be combined with --local or --check", EXIT_USAGE)
     if local and require_digest:
@@ -105,7 +105,7 @@ def _write(
 ) -> None:
     sync.apply(edits)
     if record_image is not None:
-        (repo / "codebases" / "rms" / "BASE_IMAGE").write_text(record_image + "\n")
+        (repo / "base-image" / "BASE_IMAGE").write_text(record_image + "\n")
     for edit in edits:
         typer.echo(f"updated {edit.path.relative_to(repo)}")
     typer.echo(f"{len(edits)} file(s) changed; base tree {tree[:7]}, image {target}")

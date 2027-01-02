@@ -13,9 +13,9 @@ ci:
 validate: build-base
     uv run invarforge validate
 
-# Build the shared RMS base image locally from codebases/rms.
+# Build the shared RMS base image using its packaged source snapshot.
 build-base:
-    docker build -t invarforge-rms-base:local --build-arg BASE_TREE="$(cat codebases/rms/BASE_TREE)" codebases/rms
+    docker build -f base-image/Dockerfile -t invarforge-rms-base:local --build-arg BASE_TREE="$(cat base-image/BASE_TREE)" .
 
 # Point every task at the base image and pin the base tree in the hidden checks.
 sync-tasks:

@@ -46,8 +46,9 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# Task contents are pinned fixtures, runs are recorded outputs, codebases are the pinned application.
-extend-exclude = ["tasks", "runs", "codebases"]
+# Task contents are pinned fixtures, runs are recorded outputs, and base-image contains pinned
+# runtime files.
+extend-exclude = ["tasks", "runs", "base-image"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PT", "N", "S", "T20", "PL"]

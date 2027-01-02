@@ -17,7 +17,7 @@ runner = CliRunner()
 
 
 def make_root(tmp_path: Path, *, tasks: tuple[str, ...] = ("rms-01-x", "rms-02-y")) -> Path:
-    base = tmp_path / "codebases" / "rms"
+    base = tmp_path / "base-image"
     base.mkdir(parents=True)
     (base / "BASE_TREE").write_text(NEW_TREE + "\n")
     (base / "BASE_IMAGE").write_text(sync.LOCAL_IMAGE + "\n")
@@ -68,19 +68,19 @@ def test_check_does_not_write(tmp_path):
 
 def test_local_points_at_the_local_tag_and_leaves_base_image_alone(tmp_path):
     root = make_root(tmp_path)
-    (root / "codebases/rms/BASE_IMAGE").write_text(DIGEST_IMAGE + "\n")
+    (root / "base-image/BASE_IMAGE").write_text(DIGEST_IMAGE + "\n")
     assert sync_cmd(root, "--local").exit_code == 0
     assert (
         f"FROM {sync.LOCAL_IMAGE}\n" in (root / "tasks/rms-01-x/environment/Dockerfile").read_text()
     )
-    assert (root / "codebases/rms/BASE_IMAGE").read_text() == DIGEST_IMAGE + "\n"
+    assert (root / "base-image/BASE_IMAGE").read_text() == DIGEST_IMAGE + "\n"
     assert sync_cmd(root, "--check").exit_code == 1  # still drifted from the recorded image
 
 
 def test_image_records_the_digest_and_satisfies_require_digest(tmp_path):
     root = make_root(tmp_path)
     assert sync_cmd(root, "--image", DIGEST_IMAGE).exit_code == 0
-    assert (root / "codebases/rms/BASE_IMAGE").read_text() == DIGEST_IMAGE + "\n"
+    assert (root / "base-image/BASE_IMAGE").read_text() == DIGEST_IMAGE + "\n"
     assert sync_cmd(root, "--check", "--require-digest").exit_code == 0
 
 

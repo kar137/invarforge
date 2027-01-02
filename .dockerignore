@@ -1,0 +1,7 @@
+**
+!base-image/
+!base-image/**
+!tasks/
+!tasks/rms-01-paged-recommendations/
+!tasks/rms-01-paged-recommendations/environment/
+!tasks/rms-01-paged-recommendations/environment/codebase.zip
